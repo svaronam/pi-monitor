@@ -25,6 +25,7 @@ CONOCIDOS = {
     "recetabot.service": ("recetabot", "otros"),
     "gsialerta.service": ("gsi-alerta", "opos"),
     "gasoradar.service": ("gasoradar", "otros"),
+    "habitaradar.service": ("habitaradar", "otros"),
 }
 BOT_DEFAULTS = {"managed": False, "autorestart": True, "max_restarts": 3, "hang_after": 15}
 
