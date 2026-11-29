@@ -10,8 +10,8 @@ android {
         applicationId = "com.sergio.pimonitor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.1.0"
+        versionCode = 3
+        versionName = "2.2.0"
     }
     // Clave fija: así cada APK que compila GitHub se instala encima de la anterior sin desinstalar.
     // (Sin esto, cada compilación usa una clave de depuración nueva y Android rechaza la actualización.)

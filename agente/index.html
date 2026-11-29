@@ -141,6 +141,18 @@ a.pill{display:inline-flex;align-items:center;gap:6px}
 .chart .hd b{color:var(--txt);font-size:15px;font-weight:500}
 .bars{display:flex;align-items:flex-end;gap:2px;height:64px}
 .bars i{flex:1;border-radius:2px 2px 0 0;min-height:2px}
+.lc{position:relative;margin-right:38px}
+.lc-plot{position:relative;height:120px;touch-action:pan-y;cursor:crosshair}
+.lc-plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.lc-y{position:absolute;right:-38px;transform:translateY(-50%);font:10.5px var(--mono);color:var(--dim);white-space:nowrap}
+.lc-x{position:relative;height:16px;margin-top:4px;font:10.5px var(--mono);color:var(--dim)}
+.lc-x span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.lc-cur{position:absolute;top:0;bottom:0;width:1px;background:var(--mut2);opacity:.55;display:none;pointer-events:none}
+.lc-dot{position:absolute;width:9px;height:9px;border-radius:50%;border:2px solid var(--bg);transform:translate(-50%,-50%);display:none;pointer-events:none}
+.lc-tip{position:absolute;top:2px;transform:translateX(-50%);background:#0A0E0C;border:1px solid var(--line);border-radius:8px;padding:3px 8px;font:11.5px var(--mono);color:var(--txt);white-space:nowrap;display:none;pointer-events:none;z-index:2}
+.lc-plot.lc-on .lc-cur,.lc-plot.lc-on .lc-dot,.lc-plot.lc-on .lc-tip{display:block}
+.chart .stats{display:flex;gap:14px;flex-wrap:wrap;font:12px var(--mono);color:var(--mut)}
+.chart .stats b{color:var(--txt);font-weight:500}
 .axis{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);font-family:var(--mono)}
 .stack{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--bg)}
 .leg{display:flex;flex-direction:column;gap:6px;font-size:13px}
@@ -599,16 +611,74 @@ function bucket(points, n, rango) {
   for (const p of points) { const i = Math.floor((p[0] - t0) / w); if (i >= 0 && i < n) out[i].push(p) }
   return out;
 }
+// Gráfica de línea: escala ajustada a los datos, ejes con valores y horas, valor exacto al tocar.
+function niceStep(x) { const p = Math.pow(10, Math.floor(Math.log10(x))), f = x / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p }
 function chart(title, unit, buckets, idx, lo, hi, warnAt, color, agg) {
   const vals = buckets.map(b => { const v = b.map(p => p[idx]).filter(x => x != null); return v.length ? (agg === 'max' ? Math.max(...v) : v.reduce((a, c) => a + c, 0) / v.length) : null });
   const real = vals.filter(v => v != null);
   if (!real.length) return `<section class="card sm chart"><div class="hd"><h2>${title}</h2><span>sin datos todavía</span></div><div class="note">El agente guarda una muestra cada 5 minutos: en un rato verás la gráfica.</div></section>`;
-  const now = real[real.length - 1], mx = Math.max(...real);
-  const bars = vals.map(v => v == null ? `<i style="background:transparent"></i>` : `<i style="height:${Math.max(3, Math.round((Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo) * 64))}px;background:${v >= warnAt ? '#F59E0B' : color}"></i>`).join('');
-  return `<section class="card sm chart" style="gap:10px"><div class="hd"><h2>${title}</h2><span>ahora <b>${Math.round(now)}${unit}</b> · máx ${Math.round(mx)}${unit}</span></div>
-    <div class="bars" role="img" aria-label="Gráfica de ${title}: ahora ${Math.round(now)}${unit}, máximo ${Math.round(mx)}${unit}">${bars}</div>
-    <div class="axis"><span>${route.rango === '7d' ? 'hace 7 días' : 'hace 24 h'}</span><span>ahora</span></div></section>`;
+  const rango = route.rango || '24h', span = rango === '7d' ? 7 * 86400 : 86400, n = vals.length;
+  const t1 = Date.now() / 1000, t0 = t1 - span, w = span / n;
+  const now = real[real.length - 1], mx = Math.max(...real), mn = Math.min(...real), avg = real.reduce((a, c) => a + c, 0) / real.length;
+  // escala: ajustada a los datos, con un margen mínimo para que el ruido no parezca un pico
+  const minSpan = unit === '°' ? 6 : 8;
+  let a = mn, b = mx;
+  if (b - a < minSpan) { const c = (a + b) / 2; a = c - minSpan / 2; b = c + minSpan / 2 }
+  if (warnAt != null && warnAt > b && warnAt - b <= (b - a) * 0.6) b = warnAt;  // aviso cercano: que se vea
+  const step = niceStep((b - a) / 3);
+  a = Math.floor(a / step) * step; b = Math.ceil(b / step) * step;
+  if (unit === '%') { a = Math.max(0, a); b = Math.min(100, b) }
+  if (b <= a) b = a + step;
+  const X = i => ((i + 0.5) / n) * 100, Y = v => ((b - v) / (b - a)) * 100;
+  // línea y área por tramos (los huecos sin datos cortan la línea)
+  let line = '', area = '', seg = [];
+  const cierra = () => { if (!seg.length) return; line += 'M' + seg.map(([x, y]) => x.toFixed(2) + ',' + y.toFixed(2)).join('L');
+    area += `M${seg[0][0].toFixed(2)},100L` + seg.map(([x, y]) => x.toFixed(2) + ',' + y.toFixed(2)).join('L') + `L${seg[seg.length - 1][0].toFixed(2)},100Z`; seg = [] };
+  vals.forEach((v, i) => { if (v == null) cierra(); else seg.push([X(i), Y(v)]) }); cierra();
+  const id = 'lc' + title.replace(/\W/g, '') + Math.random().toString(36).slice(2, 7);
+  const ticks = []; for (let v = a; v <= b + 1e-9; v += step) ticks.push(v);
+  const fmt = v => (Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v) : v.toFixed(1)) + unit;
+  const grid = ticks.map(v => `<line x1="0" x2="100" y1="${Y(v).toFixed(2)}" y2="${Y(v).toFixed(2)}" stroke="#2A3530" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('');
+  const yl = ticks.map(v => `<span class="lc-y" style="top:${Y(v).toFixed(2)}%">${fmt(v)}</span>`).join('');
+  const aviso = warnAt != null && warnAt >= a && warnAt <= b;
+  const warnLine = aviso ? `<line x1="0" x2="100" y1="${Y(warnAt).toFixed(2)}" y2="${Y(warnAt).toFixed(2)}" stroke="#F59E0B" stroke-width="1" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" opacity=".8"/>` : '';
+  // por encima del aviso, la línea en ámbar
+  const sobre = aviso ? `<clipPath id="${id}w"><rect x="0" y="0" width="100" height="${Y(warnAt).toFixed(2)}"/></clipPath>
+    <path d="${line}" fill="none" stroke="#F59E0B" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" clip-path="url(#${id}w)"/>` : '';
+  // eje X: cada 6 h (24 h) o cada medianoche (7 días)
+  const xl = []; const d = new Date(t0 * 1000);
+  if (rango === '7d') { d.setHours(24, 0, 0, 0); for (; d.getTime() / 1000 < t1; d.setDate(d.getDate() + 1)) xl.push([d.getTime() / 1000, d.toLocaleDateString('es-ES', { weekday: 'short' }).replace('.', '')]) }
+  else { d.setMinutes(0, 0, 0); d.setHours(Math.ceil((d.getHours() + (d.getTime() / 1000 < t0 ? 1 : 0)) / 6) * 6); for (; d.getTime() / 1000 < t1; d.setHours(d.getHours() + 6)) if (d.getTime() / 1000 > t0) xl.push([d.getTime() / 1000, String(d.getHours()).padStart(2, '0') + ':00']) }
+  const xs = xl.filter(([t]) => (t - t0) / span > 0.04 && (t - t0) / span < 0.96).map(([t, txt]) => `<span style="left:${((t - t0) / span * 100).toFixed(2)}%">${txt}</span>`).join('');
+  const datos = esc(JSON.stringify({ v: vals.map(v => v == null ? null : Math.round(v * 10) / 10), t0, w, a, b, u: unit, r: rango }));
+  return `<section class="card sm chart" style="gap:10px"><div class="hd"><h2>${title}</h2><span>ahora <b>${fmt(Math.round(now))}</b></span></div>
+    <div class="stats"><span>mín <b>${fmt(Math.round(mn))}</b></span><span>media <b>${fmt(Math.round(avg))}</b></span><span>máx <b>${fmt(Math.round(mx))}</b></span>${aviso ? `<span style="color:#F59E0B">- - aviso ${fmt(warnAt)}</span>` : ''}</div>
+    <div class="lc"><div class="lc-plot" data-lc="${datos}" role="img" aria-label="Gráfica de ${title}: ahora ${Math.round(now)}${unit}, mínimo ${Math.round(mn)}${unit}, máximo ${Math.round(mx)}${unit}">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none"><defs><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".28"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
+        ${grid}<path d="${area}" fill="url(#${id}g)"/><path d="${line}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>${sobre}${warnLine}</svg>
+      ${yl}<i class="lc-cur"></i><i class="lc-dot" style="background:${color}"></i><span class="lc-tip"></span></div>
+    <div class="lc-x">${xs}</div></div></section>`;
 }
+function chartHover(e) {
+  const plot = e.target.closest && e.target.closest('.lc-plot');
+  document.querySelectorAll('.lc-plot.lc-on').forEach(p => { if (p !== plot) p.classList.remove('lc-on') });
+  if (!plot) return;
+  const D = JSON.parse(plot.dataset.lc), r = plot.getBoundingClientRect(), n = D.v.length;
+  let i = Math.max(0, Math.min(n - 1, Math.floor((e.clientX - r.left) / r.width * n)));
+  if (D.v[i] == null) { let k = 1; while (k < n && D.v[i - k] == null && D.v[i + k] == null) k++; i = D.v[i - k] != null ? i - k : i + k }
+  if (i < 0 || i >= n || D.v[i] == null) return;
+  const x = (i + 0.5) / n * 100, y = (D.b - D.v[i]) / (D.b - D.a) * 100, t = new Date((D.t0 + (i + 0.5) * D.w) * 1000);
+  const hora = t.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  const cuando = D.r === '7d' ? t.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' }).replace('.', '') + ' ' + hora : hora;
+  plot.classList.add('lc-on');
+  plot.querySelector('.lc-cur').style.left = x + '%';
+  const dot = plot.querySelector('.lc-dot'); dot.style.left = x + '%'; dot.style.top = y + '%';
+  const tip = plot.querySelector('.lc-tip'); tip.style.left = Math.min(85, Math.max(15, x)) + '%';
+  tip.style.top = y < 35 ? 'auto' : '2px'; tip.style.bottom = y < 35 ? '2px' : 'auto';  // que no tape el punto
+  tip.textContent = `${cuando} · ${Math.round(D.v[i] * 10) / 10}${D.u}`;
+}
+document.addEventListener('pointermove', chartHover);
+document.addEventListener('pointerdown', chartHover);
 const DISK_COL = ['#F59E0B', '#93C5FD', '#D8B4FE', '#86EFAC', '#FDBA74', '#F9A8D4', '#67E8F9'];
 function diskCard(piId, s) {
   const d = disco[piId];
@@ -645,7 +715,7 @@ function renderPi() {
   if (!H) html += `<p class="mut" style="margin:0 4px">Cargando gráficas…</p>`;
   else if (H.error) html += `<section class="card sm"><span class="note">${esc(H.error)}</span></section>`;
   else {
-    const B = bucket(H.data.puntos, rango === '7d' ? 42 : 48, rango);
+    const B = bucket(H.data.puntos, rango === '7d' ? 84 : 96, rango);
     html += chart('Temperatura', '°', B, 1, 30, 85, Math.min(70, settings.alerts.temp || 75), '#4ADE80', 'max')
          + chart('CPU', '%', B, 2, 0, 100, 85, '#93C5FD')
          + chart('RAM', '%', B, 3, 0, 100, 92, '#D8B4FE');
