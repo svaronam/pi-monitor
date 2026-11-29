@@ -4,7 +4,7 @@ Sistema de **monitorización y control de Raspberry Pi** desde el móvil. Un age
 
 ## Qué hace
 
-- **Estado de cada Pi**: CPU, temperatura, memoria, disco, voltaje y tiempo encendida, con gráficas de 24 horas y 7 días.
+- **Estado de cada Pi**: CPU, temperatura, memoria, disco, voltaje y tiempo encendida, con gráficas de 24 horas, 7 días y 30 días (escala ajustada, ejes con valores y valor exacto al tocar).
 - **Gestión de servicios**: detecta los bots y servicios de cada Pi, su puerto y su estado; permite arrancarlos, pararlos y reiniciarlos desde el móvil.
 - **Vigilancia activa**: detecta servicios caídos o colgados y los reinicia automáticamente con un límite de intentos.
 - **Avisos**: servicio que falla, bajo voltaje, temperatura alta, disco lleno, Pi que se reinicia o deja de responder. Si no responde ninguna, avisa de posible corte de luz o de internet en casa.

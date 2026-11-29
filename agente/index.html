@@ -604,9 +604,10 @@ async function loadDisco(piId) {
   try { disco[piId] = await api(pi, '/api/disco', {}, 10000) } catch (e) { disco[piId] = { error: e.message } }
   if (route.v === 'pi') render();
 }
+const DIAS_RANGO = { '24h': 1, '7d': 7, '30d': 30 };
 function bucket(points, n, rango) {
   if (!points.length) return [];
-  const t1 = Date.now() / 1000, span = rango === '7d' ? 7 * 86400 : 86400, t0 = t1 - span, w = span / n;
+  const t1 = Date.now() / 1000, span = DIAS_RANGO[rango] * 86400, t0 = t1 - span, w = span / n;
   const out = Array.from({ length: n }, () => []);
   for (const p of points) { const i = Math.floor((p[0] - t0) / w); if (i >= 0 && i < n) out[i].push(p) }
   return out;
@@ -617,7 +618,7 @@ function chart(title, unit, buckets, idx, lo, hi, warnAt, color, agg) {
   const vals = buckets.map(b => { const v = b.map(p => p[idx]).filter(x => x != null); return v.length ? (agg === 'max' ? Math.max(...v) : v.reduce((a, c) => a + c, 0) / v.length) : null });
   const real = vals.filter(v => v != null);
   if (!real.length) return `<section class="card sm chart"><div class="hd"><h2>${title}</h2><span>sin datos todavía</span></div><div class="note">El agente guarda una muestra cada 5 minutos: en un rato verás la gráfica.</div></section>`;
-  const rango = route.rango || '24h', span = rango === '7d' ? 7 * 86400 : 86400, n = vals.length;
+  const rango = route.rango || '24h', span = DIAS_RANGO[rango] * 86400, n = vals.length;
   const t1 = Date.now() / 1000, t0 = t1 - span, w = span / n;
   const now = real[real.length - 1], mx = Math.max(...real), mn = Math.min(...real), avg = real.reduce((a, c) => a + c, 0) / real.length;
   // escala: ajustada a los datos, con un margen mínimo para que el ruido no parezca un pico
@@ -647,12 +648,15 @@ function chart(title, unit, buckets, idx, lo, hi, warnAt, color, agg) {
     <path d="${line}" fill="none" stroke="#F59E0B" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" clip-path="url(#${id}w)"/>` : '';
   // eje X: cada 6 h (24 h) o cada medianoche (7 días)
   const xl = []; const d = new Date(t0 * 1000);
-  if (rango === '7d') { d.setHours(24, 0, 0, 0); for (; d.getTime() / 1000 < t1; d.setDate(d.getDate() + 1)) xl.push([d.getTime() / 1000, d.toLocaleDateString('es-ES', { weekday: 'short' }).replace('.', '')]) }
+  if (rango === '30d') { d.setHours(24, 0, 0, 0); while (d.getDay() !== 1) d.setDate(d.getDate() + 1); for (; d.getTime() / 1000 < t1; d.setDate(d.getDate() + 7)) xl.push([d.getTime() / 1000, d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }).replace('.', '')]) }
+  else if (rango === '7d') { d.setHours(24, 0, 0, 0); for (; d.getTime() / 1000 < t1; d.setDate(d.getDate() + 1)) xl.push([d.getTime() / 1000, d.toLocaleDateString('es-ES', { weekday: 'short' }).replace('.', '')]) }
   else { d.setMinutes(0, 0, 0); d.setHours(Math.ceil((d.getHours() + (d.getTime() / 1000 < t0 ? 1 : 0)) / 6) * 6); for (; d.getTime() / 1000 < t1; d.setHours(d.getHours() + 6)) if (d.getTime() / 1000 > t0) xl.push([d.getTime() / 1000, String(d.getHours()).padStart(2, '0') + ':00']) }
   const xs = xl.filter(([t]) => (t - t0) / span > 0.04 && (t - t0) / span < 0.96).map(([t, txt]) => `<span style="left:${((t - t0) / span * 100).toFixed(2)}%">${txt}</span>`).join('');
+  const primero = vals.findIndex(v => v != null);
+  const desde = rango !== '24h' && primero / n > 0.1 ? `<span>datos desde ${new Date((t0 + primero * w) * 1000).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }).replace('.', '')}</span>` : '';
   const datos = esc(JSON.stringify({ v: vals.map(v => v == null ? null : Math.round(v * 10) / 10), t0, w, a, b, u: unit, r: rango }));
   return `<section class="card sm chart" style="gap:10px"><div class="hd"><h2>${title}</h2><span>ahora <b>${fmt(Math.round(now))}</b></span></div>
-    <div class="stats"><span>mín <b>${fmt(Math.round(mn))}</b></span><span>media <b>${fmt(Math.round(avg))}</b></span><span>máx <b>${fmt(Math.round(mx))}</b></span>${aviso ? `<span style="color:#F59E0B">- - aviso ${fmt(warnAt)}</span>` : ''}</div>
+    <div class="stats"><span>mín <b>${fmt(Math.round(mn))}</b></span><span>media <b>${fmt(Math.round(avg))}</b></span><span>máx <b>${fmt(Math.round(mx))}</b></span>${aviso ? `<span style="color:#F59E0B">- - aviso ${fmt(warnAt)}</span>` : ''}${desde}</div>
     <div class="lc"><div class="lc-plot" data-lc="${datos}" role="img" aria-label="Gráfica de ${title}: ahora ${Math.round(now)}${unit}, mínimo ${Math.round(mn)}${unit}, máximo ${Math.round(mx)}${unit}">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none"><defs><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".28"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
         ${grid}<path d="${area}" fill="url(#${id}g)"/><path d="${line}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>${sobre}${warnLine}</svg>
@@ -669,7 +673,8 @@ function chartHover(e) {
   if (i < 0 || i >= n || D.v[i] == null) return;
   const x = (i + 0.5) / n * 100, y = (D.b - D.v[i]) / (D.b - D.a) * 100, t = new Date((D.t0 + (i + 0.5) * D.w) * 1000);
   const hora = t.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-  const cuando = D.r === '7d' ? t.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' }).replace('.', '') + ' ' + hora : hora;
+  const cuando = D.r === '30d' ? t.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }).replace('.', '') + ' ' + hora
+    : D.r === '7d' ? t.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' }).replace('.', '') + ' ' + hora : hora;
   plot.classList.add('lc-on');
   plot.querySelector('.lc-cur').style.left = x + '%';
   const dot = plot.querySelector('.lc-dot'); dot.style.left = x + '%'; dot.style.top = y + '%';
@@ -711,11 +716,11 @@ function renderPi() {
   if (h.reasons.length && (h.lvl !== 'ok')) html += `<section class="card sm"><ul class="reasons">${h.reasons.map(x => `<li class="${x.l}">• ${esc(x.t)}</li>`).join('')}</ul></section>`;
   if (!s) { $('#view').innerHTML = html + `<button class="btn" onclick="openForm('${pi.id}')">Editar conexión</button>`; return }
   const H = hist[pi.id + rango];
-  html += `<div class="seg" role="group" aria-label="Rango">${[['24h', '24 horas'], ['7d', '7 días']].map(([k, t]) => `<button class="${k === rango ? 'on' : ''}" aria-pressed="${k === rango}" onclick="route.rango='${k}';render();loadHist('${pi.id}','${k}')">${t}</button>`).join('')}</div>`;
+  html += `<div class="seg" role="group" aria-label="Rango" style="grid-template-columns:repeat(3,minmax(0,1fr))">${[['24h', '24 horas'], ['7d', '7 días'], ['30d', '30 días']].map(([k, t]) => `<button class="${k === rango ? 'on' : ''}" aria-pressed="${k === rango}" onclick="route.rango='${k}';render();loadHist('${pi.id}','${k}')">${t}</button>`).join('')}</div>`;
   if (!H) html += `<p class="mut" style="margin:0 4px">Cargando gráficas…</p>`;
   else if (H.error) html += `<section class="card sm"><span class="note">${esc(H.error)}</span></section>`;
   else {
-    const B = bucket(H.data.puntos, rango === '7d' ? 84 : 96, rango);
+    const B = bucket(H.data.puntos, { '24h': 96, '7d': 84, '30d': 90 }[rango], rango);  // 15 min · 2 h · 8 h
     html += chart('Temperatura', '°', B, 1, 30, 85, Math.min(70, settings.alerts.temp || 75), '#4ADE80', 'max')
          + chart('CPU', '%', B, 2, 0, 100, 85, '#93C5FD')
          + chart('RAM', '%', B, 3, 0, 100, 92, '#D8B4FE');

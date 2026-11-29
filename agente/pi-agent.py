@@ -32,7 +32,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.1"
+VERSION = "2.2"
 CONFIG_PATH = os.environ.get("PI_AGENT_CONFIG", "/etc/pi-agent/config.json")
 DATA_DIR = os.path.dirname(CONFIG_PATH)
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -654,11 +654,11 @@ GUARD = Guardian()
 # ---------------------------------------------------------------- historial (gráficas)
 HIST_PATH = os.path.join(DATA_DIR, "historial.json")
 HIST_STEP = 300                  # una muestra cada 5 min
-HIST_MAX = 7 * 24 * 3600 // HIST_STEP
+HIST_MAX = 30 * 24 * 3600 // HIST_STEP   # 30 días de muestras (~300 KB en la SD)
 
 
 class Historial(threading.Thread):
-    """Guarda temperatura, CPU y RAM cada 5 minutos durante 7 días. Escribe a la SD cada 30 min."""
+    """Guarda temperatura, CPU y RAM cada 5 minutos durante 30 días. Escribe a la SD cada 30 min."""
 
     def __init__(self):
         super().__init__(daemon=True)
@@ -683,7 +683,7 @@ class Historial(threading.Thread):
 
     def serie(self, rango):
         now = time.time()
-        span, bucket = (86400, HIST_STEP) if rango != "7d" else (7 * 86400, 1800)
+        span, bucket = {"7d": (7 * 86400, 1800), "30d": (30 * 86400, 7200)}.get(rango, (86400, HIST_STEP))
         with self.lock:
             pts = [p for p in self.points if p[0] >= now - span]
         if bucket == HIST_STEP:
