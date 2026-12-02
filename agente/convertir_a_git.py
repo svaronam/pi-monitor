@@ -162,10 +162,12 @@ def instalar_deps(unit, codigo, viejo, si_falta=True):
                 print("    ⚠ pip falló: " + (err or out).strip()[-300:])
 
 
-def espera_activo(unit, puertos_antes, segundos=45):
+def espera_activo(unit, puertos_antes, segundos=240):  # hay bots que tardan en arrancar en una Pi 3
     fin = time.time() + segundos
     while time.time() < fin:
         p = props(unit)
+        if p.get("ActiveState") == "failed":
+            return False  # se ha caído: no hace falta esperar más
         if p.get("ActiveState") == "active" and (not puertos_antes or puertos_antes & puertos(unit)):
             time.sleep(3)
             if props(unit).get("ActiveState") == "active":
@@ -328,6 +330,7 @@ def aplicar(plan):
     else:
         instalar_deps(u, plan["wd_nuevo"], wd)
     sh(["sudo", "systemctl", "restart", u], timeout=120)
+    print(f"    reiniciando {u} y esperando a que arranque (hasta 4 min)…", flush=True)
     if espera_activo(u, puertos_antes):
         print(f"  ✓ {u}: convertido y funcionando" + (f" (copia de lo cambiado en {copia})" if plan["distintos"] else ""))
         if plan["accion"] == "mover":
