@@ -26,6 +26,8 @@ CONOCIDOS = {
     "gsialerta.service": ("gsi-alerta", "opos"),
     "gasoradar.service": ("gasoradar", "otros"),
     "habitaradar.service": ("habitaradar", "otros"),
+    "pararadar.service": ("paroradar", "otros"),  # el servicio conserva el nombre antiguo
+    "paroradar.service": ("paroradar", "otros"),
 }
 BOT_DEFAULTS = {"managed": False, "autorestart": True, "max_restarts": 3, "hang_after": 15}
 

@@ -50,7 +50,8 @@ REPOS = {
     "gasoradar.service": "GasoRadar",
     "habitaradar.service": "HabitaRadar",
     "garaje64.service": "Garaje64",
-    "pararadar.service": "pararadar",
+    "pararadar.service": "paroradar",  # repo renombrado (antes pararadar)
+    "paroradar.service": "paroradar",
 }
 PI_AGENT_CFG = "/etc/pi-agent/config.json"
 HOME = os.path.expanduser("~")
