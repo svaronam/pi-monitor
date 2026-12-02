@@ -145,6 +145,20 @@ def iguales(a, b):
         return False
 
 
+def instalar_deps(unit, codigo, viejo):
+    """Si el requirements*.txt del repo es distinto del que tenía el bot, lo instala en su venv."""
+    ex = props(unit).get("ExecStart", "")
+    venv = next((v for v in re.findall(r"(/[^\s;]+)/bin/[^\s;/]+", ex) if os.path.isfile(os.path.join(v, "pyvenv.cfg"))), None)
+    if not venv:
+        return
+    for f in sorted(os.listdir(codigo)):
+        if re.match(r"requirements[^/]*\.txt$", f) and not iguales(os.path.join(codigo, f), os.path.join(viejo, f)):
+            print(f"    instalando dependencias nuevas ({f})…")
+            code, out, err = sh([os.path.join(venv, "bin", "pip"), "install", "-q", "-r", os.path.join(codigo, f)], timeout=1800)
+            if code != 0:
+                print("    ⚠ pip falló: " + (err or out).strip()[-300:])
+
+
 def espera_activo(unit, puertos_antes, segundos=45):
     fin = time.time() + segundos
     while time.time() < fin:
@@ -306,6 +320,10 @@ def aplicar(plan):
             if plan.get("misma"):
                 os.rename(wd, plan["wd"])  # la carpeta original vuelve a su sitio
 
+    if plan["accion"] == "aqui":
+        instalar_deps(u, os.path.join(plan["raiz"], plan["sub"]), os.path.join(copia, plan["sub"]))
+    else:
+        instalar_deps(u, plan["wd_nuevo"], wd)
     sh(["sudo", "systemctl", "restart", u], timeout=120)
     if espera_activo(u, puertos_antes):
         print(f"  ✓ {u}: convertido y funcionando" + (f" (copia de lo cambiado en {copia})" if plan["distintos"] else ""))
