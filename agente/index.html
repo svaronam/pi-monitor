@@ -1045,8 +1045,7 @@ async function openUpdates(piId) {
     !ag || !ag.git ? '<p class="note" style="margin:2px 0 6px">Para actualizar el agente con git pull, instálalo una vez desde el clon del repo (~/pi-monitor).</p>' : ''}`;
   showModal(`<h2>Actualizar bots de ${esc(pi.name)}</h2>
     ${agFila}
-    <div class="col" style="gap:0">${r.bots.map(fila).join('')}</div>
-    ${r.bots.some(b => !b.git) ? '<p class="note" style="margin-top:10px">Los «sin git» no se instalaron desde su repo: conviértelos una vez con convertir_a_git.py.</p>' : ''}
+    <div class="col" style="gap:0">${r.bots.filter(b => b.git).map(fila).join('')}</div>
     <div class="row2" style="margin-top:12px"><button class="btn" onclick="closeModal()">Cerrar</button>
       <button class="btn pri" ${pend.length ? '' : 'disabled'} onclick="doUpdateAll('${piId}')">${pend.length ? `Actualizar ${pend.length === 1 ? '1 bot' : pend.length + ' bots'}` : 'Todo al día'}</button></div>`);
 }
