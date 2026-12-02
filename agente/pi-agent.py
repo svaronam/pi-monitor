@@ -32,7 +32,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.2"
+VERSION = "2.3"
 CONFIG_PATH = os.environ.get("PI_AGENT_CONFIG", "/etc/pi-agent/config.json")
 DATA_DIR = os.path.dirname(CONFIG_PATH)
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -806,6 +806,86 @@ def git(wd, *args, timeout=30):
     return run(["git", "-C", wd, *args], timeout=timeout)
 
 
+def venv_de(b):
+    """Carpeta del entorno virtual del bot, sacada de su ExecStart (…/venv/bin/python, …/bin/uvicorn)."""
+    ex = systemctl_show(b["unit"], "ExecStart").get("ExecStart", "")
+    for ruta in re.findall(r"(/[^\s;]+)/bin/[^\s;/]+", ex):
+        if os.path.isfile(os.path.join(ruta, "pyvenv.cfg")):
+            return ruta
+    return None
+
+
+def instalar_deps(b, wd, antes, despues):
+    """Si en la actualización ha cambiado algún requirements*.txt, lo instala en el venv del bot."""
+    code, out, _ = git(wd, "diff", "--name-only", antes, despues)
+    reqs = [f for f in out.split() if re.search(r"(^|/)requirements[^/]*\.txt$", f)]
+    if not reqs:
+        return None
+    venv = venv_de(b)
+    if not venv:
+        return "Han cambiado las dependencias, pero el bot no usa un venv: instálalas a mano"
+    _, top, _ = git(wd, "rev-parse", "--show-toplevel")
+    log = []
+    for f in reqs:
+        ruta = os.path.join(top.strip(), f)
+        if os.path.isfile(ruta):
+            code, o, e = run([os.path.join(venv, "bin", "pip"), "install", "-q", "-r", ruta], timeout=1500)
+            log.append(f"{f}: {'ok' if code == 0 else 'error: ' + (e or o).strip()[-300:]}")
+    return "Dependencias: " + "; ".join(log)
+
+
+def cambios_locales(wd):
+    """Archivos del repo modificados a mano en la Pi (los datos sin versionar no cuentan)."""
+    code, out, _ = git(wd, "status", "--porcelain", "--untracked-files=no")
+    return [l[3:] for l in out.splitlines() if l.strip()]
+
+
+def actualizar_bot(b, forzar=False):
+    """git fetch + avance a la versión remota + dependencias + reinicio. Devuelve un dict con el resultado."""
+    antes = bot_version(b, fetch=True)
+    if not antes.get("git"):
+        return {"ok": False, "error": antes.get("error", "No se puede actualizar")}
+    if antes.get("error_fetch"):
+        return {"ok": False, "error": "git fetch falló: " + antes["error_fetch"]}
+    if not antes.get("pendientes"):
+        return {"ok": True, "cambiado": False, "antes": antes, "despues": antes}
+    wd, copia = antes["ruta"], None
+    _, sha0, _ = git(wd, "rev-parse", "HEAD")
+    code, out, err = git(wd, "merge", "--ff-only", "@{u}", timeout=120)
+    if code != 0:
+        locales = cambios_locales(wd)
+        if locales and not forzar:
+            return {"ok": False, "puede_forzar": True, "cambios_locales": locales[:20],
+                    "error": "Hay archivos del repo cambiados a mano en la Pi"}
+        if not forzar:
+            return {"ok": False, "error": "git falló: " + (err or out).strip()[:400]}
+        # forzar: se guarda una copia de los cambios locales y se deja igual que GitHub
+        os.makedirs(os.path.join(DATA_DIR, "copias"), exist_ok=True)
+        copia = os.path.join(DATA_DIR, "copias", f"{b['unit'][:-8]}-{time.strftime('%Y%m%d-%H%M%S')}.patch")
+        _, diff, _ = git(wd, "diff", "HEAD", timeout=30)
+        with open(copia, "w") as f:
+            f.write(diff)
+        code, out, err = git(wd, "reset", "--hard", "@{u}", timeout=60)
+        if code != 0:
+            return {"ok": False, "error": "git reset falló: " + (err or out).strip()[:400]}
+    _, sha1, _ = git(wd, "rev-parse", "HEAD")
+    deps = instalar_deps(b, wd, sha0.strip(), sha1.strip())
+    despues = bot_version(b)
+    name = b.get("name") or b["unit"]
+    rc, rout, rerr = restart_unit(b["unit"])
+    GUARD.reset(b["unit"])
+    aviso("⬆️", f"{name} actualizado: {antes.get('version')} → {despues.get('version')}", 3,
+          telegram=False, bot=name, cat=b.get("cat", "otros"), tipo="control")
+    r = {"ok": True, "cambiado": True, "antes": antes, "despues": despues}
+    if deps:
+        r["deps"] = deps
+    if copia:
+        r["copia"] = copia
+    if rc != 0:
+        r["aviso"] = "Actualizado, pero no se pudo reiniciar: " + (rerr or rout).strip()
+    return r
+
+
 def bot_version(b, fetch=False):
     wd = bot_workdir(b)
     if not wd:
@@ -1158,6 +1238,15 @@ class Handler(BaseHTTPRequestHandler):
             if not b:
                 return self.send(404, {"error": "No existe ese bot"})
             return self.send(200, bot_version(b, fetch=arg("fetch") == "1"))
+        if u.path == "/api/bots/versiones":
+            fetch = arg("fetch") == "1"
+            res = []
+            for b in list(CFG["bots"]):
+                v = bot_version(b, fetch=fetch)
+                res.append({"unit": b["unit"], "label": b.get("name") or b["unit"], "git": v.get("git"),
+                            "version": v.get("version"), "pendientes": v.get("pendientes"),
+                            "version_remota": v.get("version_remota"), "error": v.get("error") or v.get("error_fetch")})
+            return self.send(200, {"bots": res})
         if u.path == "/api/horario":
             b = find_bot(arg("bot") or arg("unit"))
             if not b:
@@ -1194,7 +1283,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/bots/save": self.p_bot_save, "/api/bots/link": self.p_bot_link,
             "/api/bots/remove": self.p_bot_remove,
             "/api/bots/ajustes": self.p_bot_ajustes, "/api/bots/horario": self.p_bot_horario,
-            "/api/bots/update": self.p_bot_update,
+            "/api/bots/update": self.p_bot_update, "/api/bots/update-all": self.p_bot_update_all,
             "/api/evento": self.p_evento, "/api/latido": self.p_latido,
             "/api/limpiar-logs": self.p_limpiar_logs, "/api/disco/recalcular": self.p_disco_recalc,
         }.get(u.path)
@@ -1451,26 +1540,32 @@ class Handler(BaseHTTPRequestHandler):
         b = find_bot(data.get("unit"))
         if not b:
             return self.send(404, {"error": "No existe ese bot"})
-        antes = bot_version(b)
-        if not antes.get("git"):
-            return self.send(400, {"error": antes.get("error", "No se puede actualizar")})
-        wd = antes["ruta"]
-        code, out, err = git(wd, "pull", "--ff-only", timeout=180)
-        if code != 0:
-            return self.send(400, {"error": "git pull falló: " + (err or out).strip()[:500]})
-        despues = bot_version(b)
-        cambiado = despues.get("version") != antes.get("version")
-        name = b.get("name") or b["unit"]
-        if cambiado:
-            rc, rout, rerr = restart_unit(b["unit"])
-            GUARD.reset(b["unit"])
-            aviso("⬆️", f"{name} actualizado: {antes.get('version')} → {despues.get('version')}", 3,
-                  telegram=False, bot=name, cat=b.get("cat", "otros"), tipo="control")
-            if rc != 0:
-                return self.send(200, {"ok": True, "cambiado": True, "antes": antes, "despues": despues,
-                                       "aviso": "Actualizado, pero no se pudo reiniciar: " + (rerr or rout).strip()})
-        return self.send(200, {"ok": True, "cambiado": cambiado, "antes": antes, "despues": despues,
-                               "salida": out.strip()[-2000:]})
+        r = actualizar_bot(b, forzar=bool(data.get("forzar")))
+        if r.get("ok"):
+            return self.send(200, r)
+        return self.send(409 if r.get("puede_forzar") else 400, r)
+
+    def p_bot_update_all(self, data):
+        """Actualiza todos los bots de esta Pi que tengan versión nueva (los que dan problemas se saltan)."""
+        res = []
+        for b in list(CFG["bots"]):
+            v = bot_version(b, fetch=True)
+            item = {"unit": b["unit"], "label": b.get("name") or b["unit"]}
+            if not v.get("git"):
+                item.update(estado="sin git")
+            elif v.get("error_fetch"):
+                item.update(estado="error", error=v["error_fetch"][:200])
+            elif not v.get("pendientes"):
+                item.update(estado="al día", version=v.get("version"))
+            else:
+                r = actualizar_bot(b, forzar=False)
+                if r.get("ok"):
+                    item.update(estado="actualizado", version=r["despues"].get("version"),
+                                aviso=r.get("aviso") or r.get("deps"))
+                else:
+                    item.update(estado="error", error=r.get("error"), cambios_locales=r.get("cambios_locales"))
+            res.append(item)
+        return self.send(200, {"ok": True, "bots": res})
 
     def p_evento(self, data):
         """Un bot avisa de algo: {"bot": "wallabot", "titulo": "...", "msg": "...", "prio": 3}."""

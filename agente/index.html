@@ -245,7 +245,7 @@ async function api(pi, path, opts = {}, timeout = 8000) {
     if (r.status === 0) throw new Error('No se puede conectar' + (r.text ? ' (' + r.text + ')' : ''));
     let j = {}; try { j = JSON.parse(r.text) } catch {}
     if (r.status === 404 && j.error === 'no existe') throw new Error('Agente antiguo: vuelve a ejecutar install.sh en esta Pi');
-    if (r.status < 200 || r.status >= 300) throw new Error(j.error || 'HTTP ' + r.status);
+    if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(j.error || 'HTTP ' + r.status), { status: r.status, data: j });
     return j;
   }
   const ctl = new AbortController(); const h = setTimeout(() => ctl.abort(), timeout);
@@ -256,7 +256,7 @@ async function api(pi, path, opts = {}, timeout = 8000) {
     });
     const j = await r.json().catch(() => ({}));
     if (r.status === 404 && j.error === 'no existe') throw new Error('Agente antiguo: vuelve a ejecutar install.sh en esta Pi');
-    if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    if (!r.ok) throw Object.assign(new Error(j.error || 'HTTP ' + r.status), { status: r.status, data: j });
     return j;
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('Sin respuesta (¿apagada o fuera de red?)');
@@ -732,7 +732,8 @@ function renderPi() {
     <button class="act" onclick="openTailscale('${pi.id}')">${ICO.net}Tailscale</button>
     <button class="act" onclick="limpiarLogs('${pi.id}')">${ICO.trash}Limpiar logs</button>
     <button class="act" onclick="openTerminal('${pi.id}')" ${s.allow_exec ? '' : 'disabled'}>${ICO.term}Terminal</button>
-    <button class="act" onclick="openLogs('${pi.id}','')">${ICO.list}Logs</button></div>`;
+    <button class="act" onclick="openLogs('${pi.id}','')">${ICO.list}Logs</button>
+    <button class="act" style="grid-column:1/-1" onclick="openUpdates('${pi.id}')">${ICO.down}Actualizar bots</button></div>`;
   html += `<section class="card"><div class="kv"><h2>Bots</h2><button class="btn sm" onclick="addBot('${pi.id}')">+ Añadir</button></div>
     ${(s.bots || []).length ? s.bots.map(b => botRow(pi, b)).join('') : '<span class="mut">Esta Pi aún no tiene bots.</span>'}</section>`;
   html += `<section class="card"><div class="kv"><h2>Servicios vigilados</h2><button class="btn sm" onclick="openPicker('${pi.id}','service')">+ Vigilar</button></div>
@@ -906,7 +907,7 @@ function renderBot() {
     html += `<section class="card" style="gap:10px"><div class="kv"><h2>Versión</h2><span class="mono" style="font-size:13px;color:${v?.pendientes ? 'var(--blue-txt)' : v?.git ? 'var(--ok-txt)' : 'var(--mut)'}">${!v ? '…' : v.git ? esc(v.version) + (v.pendientes ? ` · hay ${esc(v.version_remota)}` : v.pendientes === 0 ? ' · al día' : '') : 'sin git'}</span></div>
       ${!v ? '' : v.git ? `<span class="note mono">${esc(v.ruta)}${v.fecha ? ' · ' + new Date(v.fecha * 1000).toLocaleDateString('es-ES') : ''}${v.error_upstream ? ' · ' + esc(v.error_upstream) : ''}</span>
         <button class="btn blue full" onclick="${v.pendientes ? `updateBot()` : `checkUpdates()`}" style="display:flex;align-items:center;justify-content:center;gap:8px">${ICO.down}${v.pendientes ? 'Actualizar a ' + esc(v.version_remota) : 'Buscar actualizaciones'}</button>`
-        : `<span class="note">${esc(v.error || '')}. Para poder actualizarlo desde aquí, la carpeta del bot tiene que ser un repositorio git.</span>`}
+        : `<span class="note">${esc(v.error || '')}. Para actualizarlo desde aquí, conviértelo una vez en un clon de su repo con convertir_a_git.py.</span>`}
     </section>`;
   }
   // log
@@ -950,14 +951,54 @@ async function checkUpdates() {
   catch (e) { toast('Error: ' + e.message, 4000) }
   render();
 }
-async function updateBot() {
-  const b = curBot(); if (!confirm(`¿Actualizar ${b.label}? Se descargará la versión nueva y se reiniciará el bot.`)) return;
-  toast('Actualizando…', 4000);
+async function updateBot(forzar = false) {
+  const b = curBot();
+  if (!forzar && !confirm(`¿Actualizar ${b.label}? Se descargará la versión nueva y se reiniciará el bot.`)) return;
+  closeModal(); toast('Actualizando…', 4000);
   try {
-    const r = await post(piById(route.pi), '/api/bots/update', { unit: route.unit }, 200000);
-    toast(r.aviso || (r.cambiado ? `Actualizado a ${r.despues.version}` : 'No había cambios'), 4000);
-  } catch (e) { toast('Error: ' + e.message, 5000) }
+    const r = await post(piById(route.pi), '/api/bots/update', { unit: route.unit, forzar }, 900000);
+    toast(r.aviso || (r.cambiado ? `Actualizado a ${r.despues.version}${r.deps ? ' · ' + r.deps : ''}` : 'No había cambios'), 5000);
+  } catch (e) {
+    if (e.status === 409 && e.data?.puede_forzar) {
+      showModal(`<h2>Hay cambios hechos en la Pi</h2>
+        <p>Estos archivos de ${esc(b.label)} se cambiaron a mano en la Pi y no coinciden con GitHub:</p>
+        <ul class="mono" style="font-size:13px;margin:0 0 8px;padding-left:18px">${e.data.cambios_locales.map(f => `<li>${esc(f)}</li>`).join('')}</ul>
+        <p>Si fuerzas, quedarán como en GitHub. Antes se guarda una copia de tus cambios en la Pi (carpeta <span class="mono">copias</span> del agente). Tus datos y configuración no se tocan.</p>
+        <div class="row2"><button class="btn" onclick="closeModal()">Cancelar</button><button class="btn pri" onclick="updateBot(true)">Forzar actualización</button></div>`);
+      return;
+    }
+    toast('Error: ' + e.message, 6000);
+  }
   await refreshOne(piById(route.pi)); loadVersion(route.pi, route.unit); loadBotLog(route.pi, route.unit);
+}
+
+// ---------------- actualizar todos los bots de una Pi
+async function openUpdates(piId) {
+  const pi = piById(piId);
+  showModal(`<h2>Actualizar bots de ${esc(pi.name)}</h2><p>Buscando versiones nuevas en GitHub…</p>`);
+  let r;
+  try { r = await api(pi, '/api/bots/versiones?fetch=1', {}, 180000) }
+  catch (e) { return showModal(`<h2>Actualizar bots</h2><p class="r">${esc(e.message)}</p><div class="row2"><span></span><button class="btn" onclick="closeModal()">Cerrar</button></div>`) }
+  const pend = r.bots.filter(b => b.pendientes > 0);
+  const fila = b => `<div class="kv" style="padding:6px 0;border-top:1px solid var(--line)"><span>${esc(b.label)}</span><span class="mono" style="font-size:12.5px;text-align:right;color:${b.pendientes ? 'var(--blue-txt)' : b.git ? 'var(--ok-txt)' : 'var(--mut)'}">${
+    !b.git ? 'sin git' : b.error ? '<span class="r">error</span>' : b.pendientes ? `${esc(b.version)} → ${esc(b.version_remota)}` : 'al día'}</span></div>`;
+  showModal(`<h2>Actualizar bots de ${esc(pi.name)}</h2>
+    <div class="col" style="gap:0">${r.bots.map(fila).join('')}</div>
+    ${r.bots.some(b => !b.git) ? '<p class="note" style="margin-top:10px">Los «sin git» no se instalaron desde su repo: conviértelos una vez con convertir_a_git.py.</p>' : ''}
+    <div class="row2" style="margin-top:12px"><button class="btn" onclick="closeModal()">Cerrar</button>
+      <button class="btn pri" ${pend.length ? '' : 'disabled'} onclick="doUpdateAll('${piId}')">${pend.length ? `Actualizar ${pend.length === 1 ? '1 bot' : pend.length + ' bots'}` : 'Todo al día'}</button></div>`);
+}
+async function doUpdateAll(piId) {
+  const pi = piById(piId);
+  showModal(`<h2>Actualizando ${esc(pi.name)}…</h2><p>Descargando, instalando dependencias si hace falta y reiniciando cada bot. Puede tardar unos minutos.</p>`);
+  try {
+    const r = await post(pi, '/api/bots/update-all', {}, 1800000);
+    const col = { 'actualizado': 'var(--ok-txt)', 'al día': 'var(--mut)', 'sin git': 'var(--mut)', 'error': 'var(--bad-txt, #F87171)' };
+    showModal(`<h2>Resultado</h2><div class="col" style="gap:0">${r.bots.map(b => `<div style="padding:7px 0;border-top:1px solid var(--line)"><div class="kv"><span>${esc(b.label)}</span><span style="font-size:13px;color:${col[b.estado] || 'var(--mut)'}">${esc(b.estado)}${b.version && b.estado === 'actualizado' ? ' · ' + esc(b.version) : ''}</span></div>${
+      b.error ? `<div class="note" style="margin-top:3px">${esc(b.error)}${b.cambios_locales ? ': ' + esc(b.cambios_locales.join(', ')) + ' (actualízalo desde su ficha para forzar)' : ''}</div>` : b.aviso ? `<div class="note" style="margin-top:3px">${esc(b.aviso)}</div>` : ''}</div>`).join('')}</div>
+      <div class="row2" style="margin-top:12px"><span></span><button class="btn pri" onclick="closeModal()">Hecho</button></div>`);
+  } catch (e) { showModal(`<h2>Actualizar bots</h2><p class="r">${esc(e.message)}</p><div class="row2"><span></span><button class="btn" onclick="closeModal()">Cerrar</button></div>`) }
+  await refreshOne(pi); render();
 }
 
 // ---------------- alta, edición y baja de bots
