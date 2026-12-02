@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Instala o actualiza pi-agent (Pi Monitor v2.1) en una Raspberry Pi. Uso:  sudo bash install.sh
+# Si se ejecuta desde un clon del repo (~/pi-monitor), el agente corre directamente desde ahí y
+# se actualiza con:  cd ~/pi-monitor && git pull && sudo systemctl restart pi-agent   (o desde la app).
 # Si ya había una versión, hace copia de seguridad en /opt/pi-agent.bak-FECHA y conserva token, bots y ajustes.
 set -euo pipefail
 
@@ -10,6 +12,12 @@ SRC="$(cd "$(dirname "$0")" && pwd)"
 DIR=/opt/pi-agent
 CONF=/etc/pi-agent/config.json
 SYSTEMCTL="$(command -v systemctl)"
+# ¿Clon de git propiedad del usuario? → el agente corre desde el repo; si no, se copia a /opt/pi-agent
+if sudo -u "$RUN_USER" git -C "$SRC" rev-parse --is-inside-work-tree >/dev/null 2>&1 && [ "$(stat -c %U "$SRC")" = "$RUN_USER" ]; then
+  APP="$SRC"
+else
+  APP="$DIR"
+fi
 
 python3 -m py_compile "$SRC/pi-agent.py" "$SRC/pi-agent-unit" "$SRC/enlazar_bots.py"
 rm -rf "$SRC/__pycache__"
@@ -23,8 +31,13 @@ fi
 
 echo "→ Instalando en $DIR (usuario: $RUN_USER, puerto: $PORT)"
 install -d "$DIR" "$DIR/bots"
-install -m 755 "$SRC/pi-agent.py" "$DIR/pi-agent.py"
-install -m 644 "$SRC/index.html" "$DIR/index.html"
+if [ "$APP" = "$DIR" ]; then
+  install -m 755 "$SRC/pi-agent.py" "$DIR/pi-agent.py"
+  install -m 644 "$SRC/index.html" "$DIR/index.html"
+else
+  echo "→ El agente correrá desde el repo: $APP  (se actualiza con git pull)"
+  rm -f "$DIR/pi-agent.py" "$DIR/index.html"
+fi
 # Ayudante (root) que crea los servicios de los bots; los bots corren como $RUN_USER
 sed "s/__RUN_USER__/$RUN_USER/g" "$SRC/pi-agent-unit" > "$DIR/pi-agent-unit"
 chown root:root "$DIR" "$DIR/pi-agent-unit" "$DIR/bots"
@@ -77,7 +90,8 @@ Wants=network-online.target
 [Service]
 User=$RUN_USER
 SupplementaryGroups=adm systemd-journal video
-ExecStart=/usr/bin/python3 $DIR/pi-agent.py
+Environment=PI_AGENT_HELPER=$DIR/pi-agent-unit
+ExecStart=/usr/bin/python3 $APP/pi-agent.py
 Restart=always
 RestartSec=5
 TimeoutStopSec=20

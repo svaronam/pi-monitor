@@ -976,13 +976,22 @@ async function updateBot(forzar = false) {
 async function openUpdates(piId) {
   const pi = piById(piId);
   showModal(`<h2>Actualizar bots de ${esc(pi.name)}</h2><p>Buscando versiones nuevas en GitHub…</p>`);
-  let r;
-  try { r = await api(pi, '/api/bots/versiones?fetch=1', {}, 180000) }
+  let r, ag = null;
+  try { [r, ag] = await Promise.all([api(pi, '/api/bots/versiones?fetch=1', {}, 180000),
+                                     api(pi, '/api/agente/version?fetch=1', {}, 90000).catch(() => null)]) }
   catch (e) { return showModal(`<h2>Actualizar bots</h2><p class="r">${esc(e.message)}</p><div class="row2"><span></span><button class="btn" onclick="closeModal()">Cerrar</button></div>`) }
   const pend = r.bots.filter(b => b.pendientes > 0);
   const fila = b => `<div class="kv" style="padding:6px 0;border-top:1px solid var(--line)"><span>${esc(b.label)}</span><span class="mono" style="font-size:12.5px;text-align:right;color:${b.pendientes ? 'var(--blue-txt)' : b.git ? 'var(--ok-txt)' : 'var(--mut)'}">${
     !b.git ? 'sin git' : b.error ? '<span class="r">error</span>' : b.pendientes ? `${esc(b.version)} → ${esc(b.version_remota)}` : 'al día'}</span></div>`;
+  const agFila = `<div class="kv" style="padding:6px 0"><span><b>Pi Monitor</b> <span class="note">(agente)</span></span><span class="mono" style="font-size:12.5px;text-align:right">${
+    !ag ? '<span style="color:var(--mut)">versión antigua</span>'
+    : !ag.git ? '<span style="color:var(--mut)">sin git</span>'
+    : ag.pendientes ? `<a href="#" onclick="event.preventDefault();doUpdateAgent('${piId}')" style="color:var(--blue-txt)">${esc(ag.version)} → ${esc(ag.version_remota)} · actualizar</a>`
+    : '<span style="color:var(--ok-txt)">al día</span>'}</span></div>${
+    ag && ag.git && ag.ayudante_al_dia === false ? '<p class="note" style="margin:2px 0 6px">El ayudante de servicios ha cambiado: ejecuta una vez <span class="mono">cd ~/pi-monitor/agente && sudo bash install.sh</span></p>' : ''}${
+    !ag || !ag.git ? '<p class="note" style="margin:2px 0 6px">Para actualizar el agente con git pull, instálalo una vez desde el clon del repo (~/pi-monitor).</p>' : ''}`;
   showModal(`<h2>Actualizar bots de ${esc(pi.name)}</h2>
+    ${agFila}
     <div class="col" style="gap:0">${r.bots.map(fila).join('')}</div>
     ${r.bots.some(b => !b.git) ? '<p class="note" style="margin-top:10px">Los «sin git» no se instalaron desde su repo: conviértelos una vez con convertir_a_git.py.</p>' : ''}
     <div class="row2" style="margin-top:12px"><button class="btn" onclick="closeModal()">Cerrar</button>
@@ -999,6 +1008,28 @@ async function doUpdateAll(piId) {
       <div class="row2" style="margin-top:12px"><span></span><button class="btn pri" onclick="closeModal()">Hecho</button></div>`);
   } catch (e) { showModal(`<h2>Actualizar bots</h2><p class="r">${esc(e.message)}</p><div class="row2"><span></span><button class="btn" onclick="closeModal()">Cerrar</button></div>`) }
   await refreshOne(pi); render();
+}
+
+async function doUpdateAgent(piId, forzar = false) {
+  const pi = piById(piId);
+  showModal(`<h2>Actualizando Pi Monitor en ${esc(pi.name)}…</h2><p>Descargando la versión nueva y reiniciando el agente.</p>`);
+  try {
+    const r = await post(pi, '/api/agente/update', forzar ? { forzar: true } : {}, 180000);
+    if (r.cambiado) await new Promise(ok => setTimeout(ok, 6000));   // el agente se está reiniciando
+    showModal(`<h2>Pi Monitor</h2><p>${r.cambiado ? 'Agente actualizado a <span class="mono">' + esc(r.version) + '</span>.' : 'Ya estaba al día.'}</p>${
+      r.ayudante_al_dia === false ? '<p class="note">El ayudante de servicios ha cambiado: ejecuta una vez <span class="mono">cd ~/pi-monitor/agente && sudo bash install.sh</span></p>' : ''}
+      <div class="row2"><span></span><button class="btn pri" onclick="openUpdates('${piId}')">Volver</button></div>`);
+  } catch (e) {
+    if (e.status === 409 && e.data?.puede_forzar) {
+      return showModal(`<h2>Hay cambios hechos en la Pi</h2>
+        <p>Estos archivos del agente se cambiaron a mano y no coinciden con GitHub:</p>
+        <ul class="mono" style="font-size:13px;margin:0 0 8px;padding-left:18px">${e.data.cambios_locales.map(f => `<li>${esc(f)}</li>`).join('')}</ul>
+        <p>Si fuerzas, quedarán como en GitHub. Tu configuración y datos no se tocan.</p>
+        <div class="row2"><button class="btn" onclick="closeModal()">Cancelar</button><button class="btn pri" onclick="doUpdateAgent('${piId}', true)">Forzar actualización</button></div>`);
+    }
+    showModal(`<h2>Pi Monitor</h2><p class="r">${esc(e.message)}</p><div class="row2"><span></span><button class="btn" onclick="closeModal()">Cerrar</button></div>`);
+  }
+  await refreshOne(pi);
 }
 
 // ---------------- alta, edición y baja de bots

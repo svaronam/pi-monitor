@@ -18,12 +18,14 @@ Novedades 2.0:
 import hmac
 import json
 import os
+import pwd
 import platform
 import re
 import shutil
 import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 import unicodedata
@@ -32,11 +34,13 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.3"
+VERSION = "2.4"
 CONFIG_PATH = os.environ.get("PI_AGENT_CONFIG", "/etc/pi-agent/config.json")
 DATA_DIR = os.path.dirname(CONFIG_PATH)
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-HELPER = os.path.join(APP_DIR, "pi-agent-unit")
+# El ayudante (root) vive en /opt/pi-agent aunque el agente corra desde un clon del repo:
+# así nunca se ejecuta como root un archivo que tu usuario pueda modificar.
+HELPER = os.environ.get("PI_AGENT_HELPER") or os.path.join(APP_DIR, "pi-agent-unit")
 UNIT_RE = re.compile(r"^[A-Za-z0-9@._:-]+$")
 HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 MAX_OUT = 200_000
@@ -886,6 +890,67 @@ def actualizar_bot(b, forzar=False):
     return r
 
 
+def agente_version(fetch=False):
+    """Versión del propio agente si corre desde un clon de git (~/pi-monitor/agente)."""
+    info = {"version_agente": VERSION, "ruta": APP_DIR}
+    code, out, _ = git(APP_DIR, "rev-parse", "--is-inside-work-tree")
+    if code != 0 or out.strip() != "true":
+        return {**info, "git": False, "error": "El agente no está instalado desde un clon del repo"}
+    if fetch:
+        code, _, err = git(APP_DIR, "fetch", "--quiet", timeout=60)
+        if code != 0:
+            info["error_fetch"] = err.strip()[:300]
+    _, ver, _ = git(APP_DIR, "describe", "--tags", "--always", "--dirty")
+    code, behind, _ = git(APP_DIR, "rev-list", "--count", "HEAD..@{u}")
+    _, up, _ = git(APP_DIR, "describe", "--tags", "--always", "@{u}")
+    info.update(git=True, version=ver.strip(), pendientes=int(behind.strip() or 0) if code == 0 else None,
+                version_remota=up.strip(), ayudante_al_dia=ayudante_al_dia())
+    return info
+
+
+def ayudante_al_dia():
+    """¿El ayudante root instalado es igual que el del repo? (si no, hay que volver a ejecutar install.sh)"""
+    repo = os.path.join(APP_DIR, "pi-agent-unit")
+    if HELPER == repo or not os.path.isfile(repo) or not os.path.isfile(HELPER):
+        return True
+    usuario = pwd.getpwuid(os.getuid()).pw_name
+    esperado = (read(repo, "") or "").replace("__RUN_USER__", usuario)
+    return esperado == (read(HELPER, "") or "")
+
+
+def actualizar_agente(forzar=False):
+    v = agente_version(fetch=True)
+    if not v.get("git"):
+        return {"ok": False, "error": v["error"]}
+    if v.get("error_fetch"):
+        return {"ok": False, "error": "git fetch falló: " + v["error_fetch"]}
+    if not v.get("pendientes"):
+        return {"ok": True, "cambiado": False, "version": v["version"]}
+    _, antes, _ = git(APP_DIR, "rev-parse", "HEAD")
+    code, out, err = git(APP_DIR, "merge", "--ff-only", "@{u}", timeout=120)
+    if code != 0:
+        locales = cambios_locales(APP_DIR)
+        if locales and not forzar:
+            return {"ok": False, "puede_forzar": True, "cambios_locales": locales[:20],
+                    "error": "Hay archivos del agente cambiados a mano en la Pi"}
+        code, out, err = git(APP_DIR, "reset", "--hard", "@{u}", timeout=60)
+        if code != 0:
+            return {"ok": False, "error": "git falló: " + (err or out).strip()[:400]}
+    # red de seguridad: si la versión nueva no compila, se vuelve atrás (si no, el agente no arrancaría)
+    code, out, err = run([sys.executable, "-c", "import sys;compile(open(sys.argv[1]).read(),sys.argv[1],'exec')",
+                         os.path.join(APP_DIR, "pi-agent.py")], timeout=60)
+    if code != 0:
+        git(APP_DIR, "reset", "--hard", antes.strip())
+        return {"ok": False, "error": "La versión nueva tiene un error y no se ha aplicado: " + (err or out).strip()[-300:]}
+    nueva = agente_version()
+    aviso("⬆️", f"Pi Monitor (agente) actualizado: {v['version']} → {nueva['version']}", 3,
+          telegram=False, cat="sistema", tipo="control")
+    # se reinicia a sí mismo un poco después, para que esta respuesta llegue a la app
+    threading.Timer(1.5, lambda: run(["sudo", "-n", "systemctl", "restart", "--no-block", "pi-agent.service"],
+                                       timeout=30)).start()
+    return {"ok": True, "cambiado": True, "version": nueva["version"], "ayudante_al_dia": nueva["ayudante_al_dia"]}
+
+
 def bot_version(b, fetch=False):
     wd = bot_workdir(b)
     if not wd:
@@ -1238,6 +1303,8 @@ class Handler(BaseHTTPRequestHandler):
             if not b:
                 return self.send(404, {"error": "No existe ese bot"})
             return self.send(200, bot_version(b, fetch=arg("fetch") == "1"))
+        if u.path == "/api/agente/version":
+            return self.send(200, agente_version(fetch=arg("fetch") == "1"))
         if u.path == "/api/bots/versiones":
             fetch = arg("fetch") == "1"
             res = []
@@ -1284,6 +1351,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/bots/remove": self.p_bot_remove,
             "/api/bots/ajustes": self.p_bot_ajustes, "/api/bots/horario": self.p_bot_horario,
             "/api/bots/update": self.p_bot_update, "/api/bots/update-all": self.p_bot_update_all,
+            "/api/agente/update": self.p_agente_update,
             "/api/evento": self.p_evento, "/api/latido": self.p_latido,
             "/api/limpiar-logs": self.p_limpiar_logs, "/api/disco/recalcular": self.p_disco_recalc,
         }.get(u.path)
@@ -1544,6 +1612,10 @@ class Handler(BaseHTTPRequestHandler):
         if r.get("ok"):
             return self.send(200, r)
         return self.send(409 if r.get("puede_forzar") else 400, r)
+
+    def p_agente_update(self, data):
+        r = actualizar_agente(forzar=bool(data.get("forzar")))
+        return self.send(200 if r.get("ok") else (409 if r.get("puede_forzar") else 400), r)
 
     def p_bot_update_all(self, data):
         """Actualiza todos los bots de esta Pi que tengan versión nueva (los que dan problemas se saltan)."""
