@@ -45,7 +45,6 @@ REPOS = {
     "opotest.service": "opotest",
     "opotest-ocr.service": "opotest",
     "recetabot.service": "recetabot",
-    "insta-bot.service": "panel",
     "gsialerta.service": "gsi-alerta",
     "gasoradar.service": "GasoRadar",
     "habitaradar.service": "HabitaRadar",

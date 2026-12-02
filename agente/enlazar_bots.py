@@ -19,7 +19,6 @@ CONOCIDOS = {
     "wallabot.service": ("wallabot", "wallapop"),
     "wallapop.service": ("wallapop (servidor y republicar)", "wallapop"),
     "diecast-radar.service": ("diecast-radar", "diecast"),
-    "insta-bot.service": ("instagram", "otros"),
     "oporadar.service": ("oporadar", "opos"),
     "opotest.service": ("opotest", "opos"),
     "recetabot.service": ("recetabot", "otros"),

@@ -1126,7 +1126,6 @@ async function openUpdatesAll() {
     pend.forEach(b => h += linea(esc(b.label), `${esc(b.version)} → ${esc(b.version_remota)}`, NEW));
     err.forEach(b => h += linea(esc(b.label), 'error', 'var(--bad-txt, #F87171)'));
     if (aldia.length) h += linea(aldia.length <= 2 ? aldia.map(b => esc(b.label)).join(', ') : `${aldia.length} bots`, 'al día', OK);
-    if (sin.length) h += linea(sin.map(b => esc(b.label)).join(', '), 'sin git', MUT);
   }
   const nPi = UPD.n - (UPD.apk?.nueva ? 1 : 0);
   showModal(`<h2>Actualizaciones</h2><p class="note" style="margin:0">Revisado en GitHub ahora mismo</p>${h}
@@ -1220,9 +1219,9 @@ function botForm(piId, unit) {
   const b = unit ? (st(piId)?.bots || []).find(x => x.unit === unit) : null, d = b?.def || {};
   const mode = d.schedule ? 'daily' : b ? (botOn(b) ? 'always' : 'manual') : 'always';
   showModal(`<h2>${b ? 'Editar' : 'Nuevo'} bot</h2>
-    <label class="f" for="bname">Nombre</label><input id="bname" value="${esc(b?.label || '')}" placeholder="Instagram fútbol">
+    <label class="f" for="bname">Nombre</label><input id="bname" value="${esc(b?.label || '')}" placeholder="Mi bot">
     <label class="f" for="bcmd">Comando</label><input id="bcmd" value="${esc(d.command || '')}" autocapitalize="off" spellcheck="false" placeholder="python3 main.py" style="font-family:var(--mono)">
-    <label class="f" for="bwd">Carpeta del bot en la Pi</label><input id="bwd" value="${esc(d.workdir || '')}" autocapitalize="off" placeholder="/home/sergio/bots/instagram">
+    <label class="f" for="bwd">Carpeta del bot en la Pi</label><input id="bwd" value="${esc(d.workdir || '')}" autocapitalize="off" placeholder="/home/sergio/bots/mibot">
     <label class="f" for="bmode">Cuándo se ejecuta</label>
     <select id="bmode" onchange="$('#btimew').style.display=this.value==='daily'?'':'none'">
       <option value="always">Siempre encendido (arranca con la Pi)</option>
