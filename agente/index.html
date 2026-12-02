@@ -195,6 +195,15 @@ label.chk small{font-size:12px;color:var(--mut)}
 svg{flex:none}
 @media (max-width:360px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles b{font-size:19px}}
 .ib{position:relative}
+.appb{flex:none;background:none;border:0;padding:4px;margin-right:2px;cursor:pointer;display:grid;place-items:center;border-radius:12px}
+.appb:active{transform:scale(.94)}
+.appic{width:34px;height:34px;border-radius:10px;display:block}
+.appweb{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--card2,#1C2420);border:1px solid var(--line);color:var(--mut)}
+.appbig{display:flex;align-items:center;gap:12px;background:#123326;border:1px solid #2F5E40;border-radius:16px;padding:12px 14px;margin-bottom:12px}
+.appbig .appic,.appbig .appweb{width:46px;height:46px;border-radius:12px}
+.appopt{display:flex;align-items:center;gap:12px;width:100%;padding:8px 6px;border:0;background:none;color:inherit;text-align:left;border-radius:12px;font:inherit;cursor:pointer}
+.appopt.sel{background:#123326;outline:1px solid #2F5E40}
+.appopt small{display:block;font:11.5px var(--mono,monospace);color:var(--mut)}
 .badge-num{position:absolute;top:-6px;right:-6px;background:#3B82F6;color:#fff;font:700 11px/17px var(--sans,system-ui);min-width:17px;padding:0 5px;border-radius:9px;text-align:center}
 </style>
 </head>
@@ -346,6 +355,7 @@ function fmtTs(s) {
   return `${d} ${m[4]}:${m[5]}`;
 }
 const ICO = {
+  globe: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/></svg>',
   chev: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
   back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
   bell: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
@@ -503,7 +513,7 @@ function botRow(pi, b) {
   return `<div class="botrow">
     <button class="lk ${on ? '' : 'offn'}" onclick="go('bot',{pi:'${pi.id}',unit:'${jsq(b.unit)}'})">
       <span class="dot sm ${s.lvl}"></span><span class="nmw"><span class="nm">${esc(b.label)}</span>${ad ? (ad.href && !NATIVE ? `<span class="ad ln" role="link" tabindex="0" title="Abrir ${esc(ad.href)}" onclick="abrirPanel(event,'${jsq(ad.href)}')" onkeydown="if(event.key==='Enter')abrirPanel(event,'${jsq(ad.href)}')">${esc(ad.label)}</span>` : `<span class="ad">${esc(ad.label)}</span>`) : ''}</span><span class="in ${s.lvl === 'bad' ? 'r' : s.lvl === 'warn' ? 'w' : ''}">${esc(s.txt)}</span></button>
-    <button class="sw ${on ? 'on' : ''} ${busy.has(key) ? 'busy' : ''}" role="switch" aria-checked="${on}" aria-label="${on ? 'Desactivar' : 'Activar'} ${esc(b.label)}" onclick="toggleBot('${pi.id}','${jsq(b.unit)}')"><i></i></button>
+    ${botonApp(pi, b)}<button class="sw ${on ? 'on' : ''} ${busy.has(key) ? 'busy' : ''}" role="switch" aria-checked="${on}" aria-label="${on ? 'Desactivar' : 'Activar'} ${esc(b.label)}" onclick="toggleBot('${pi.id}','${jsq(b.unit)}')"><i></i></button>
   </div>`;
 }
 // Dirección de esta web (homelab1:8790) cuando se abre desde el navegador; en la APK no hay
@@ -920,6 +930,7 @@ function renderBot() {
     <span class="pill ${s.lvl === 'idle' || s.lvl === 'off' ? '' : s.lvl}">${esc(s.pill)}</span>
     ${ad ? (ad.href ? `<a class="pill ln mono" style="color:var(--blue-txt);border-color:var(--blue-line)" href="${esc(ad.href)}" target="_blank" rel="noopener">${esc(ad.label)}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg></a>` : `<span class="pill ln mono">${esc(ad.label)}</span>`) : ''}
     <span class="pill ln mono">${esc(b.unit)}</span></div></div>
+    ${tarjetaApp(pi, b)}
     <div class="acts">
       ${running ? `<button class="act" onclick="svcAction('${pi.id}','restart','${jsq(b.unit)}','${jsq(b.label)}')" ${on ? '' : 'disabled'}>${ICO.refresh}Reiniciar</button>`
                 : `<button class="act ok" onclick="svcAction('${pi.id}','start','${jsq(b.unit)}','${jsq(b.label)}')" ${on ? '' : 'disabled'}>${ICO.play}${b.timer ? 'Ejecutar ya' : 'Arrancar'}</button>`}
@@ -1082,6 +1093,78 @@ async function doUpdateAgent(piId, forzar = false) {
     showModal(`<h2>Pi Monitor</h2><p class="r">${esc(e.message)}</p><div class="row2"><span></span><button class="btn" onclick="closeModal()">Cerrar</button></div>`);
   }
   await refreshOne(pi);
+}
+
+// ---------------- abrir la app de cada bot (solo en la APK: Android da los iconos reales)
+const APPS_CONOCIDAS = { gasoradar: 'com.sergio.gasoradar', recetabot: 'com.sergio.recetabot', wallapop: 'com.sergio.wpcontrol',
+  'diecast-radar': 'com.svaronam.diecastradar', wallabot: 'com.svaronam.wallabot', oporadar: 'es.oporadar.app', spotisync: 'es.svaro.spotisync' };
+const ICONOS = {};
+let APPS = null;
+const conApps = () => !!(NATIVE && NATIVE.appsInstaladas);
+const normApp = t => String(t || '').normalize('NFD').replace(/[^a-z0-9]/gi, '').toLowerCase();
+function appsInstaladas() {
+  if (!conApps()) return [];
+  if (!APPS) { try { APPS = JSON.parse(NATIVE.appsInstaladas()) } catch { APPS = [] } }
+  return APPS;
+}
+function icono(pkg) {
+  if (!(pkg in ICONOS)) { try { ICONOS[pkg] = NATIVE.iconoApp(pkg) || '' } catch { ICONOS[pkg] = '' } }
+  return ICONOS[pkg];
+}
+function appDe(pi, b) {
+  if (!conApps()) return null;
+  const apps = appsInstaladas(), elegida = store.get('pimon.apps', {})[pi.id + '|' + b.unit];
+  const buscar = pkg => apps.find(a => a.pkg === pkg) || null;
+  if (elegida !== undefined) return elegida ? buscar(elegida) : null;
+  const base = b.unit.replace(/\.(service|timer)$/, '');
+  const conocida = buscar(APPS_CONOCIDAS[base]);
+  if (conocida) return conocida;
+  const n1 = normApp(base), n2 = normApp(b.label);
+  return apps.find(a => { const n = normApp(a.nombre); return n.length >= 4 && (n === n1 || n === n2 || n1.startsWith(n) || n.startsWith(n1)) }) || null;
+}
+function abrirAppBot(ev, piId, unit) {
+  ev && ev.stopPropagation();
+  const pi = piById(piId), b = (st(piId)?.bots || []).find(x => x.unit === unit);
+  if (!pi || !b) return;
+  const a = appDe(pi, b), ad = botAddr(pi, b);
+  if (a) { if (!NATIVE.abrirApp(a.pkg)) toast('No se pudo abrir ' + a.nombre) }
+  else if (ad?.href) NATIVE.abrirUrl ? NATIVE.abrirUrl(ad.href) : (location.href = ad.href);
+}
+function botonApp(pi, b) {
+  if (!conApps()) return '';
+  const a = appDe(pi, b), ad = botAddr(pi, b);
+  if (!a && !ad?.href) return '';
+  return `<button class="appb" aria-label="Abrir ${esc(a ? a.nombre : 'panel web de ' + b.label)}" onclick="abrirAppBot(event,'${pi.id}','${jsq(b.unit)}')">${
+    a && icono(a.pkg) ? `<img class="appic" src="${icono(a.pkg)}" alt="">` : `<span class="appweb">${ICO.globe}</span>`}</button>`;
+}
+function tarjetaApp(pi, b) {
+  if (!conApps()) return '';
+  const a = appDe(pi, b), ad = botAddr(pi, b);
+  return `<div class="appbig">${a && icono(a.pkg) ? `<img class="appic" src="${icono(a.pkg)}" alt="">` : `<span class="appweb">${ICO.globe}</span>`}
+    <div style="flex:1;min-width:0"><b style="display:block;font-size:16px">${a ? esc(a.nombre) : ad?.href ? 'Panel web' : 'Sin app'}</b>
+    <a href="#" style="font-size:12.5px;color:var(--mut)" onclick="event.preventDefault();elegirApp('${pi.id}','${jsq(b.unit)}')">${a ? 'Cambiar app' : 'Elegir app'}</a></div>
+    ${a || ad?.href ? `<button class="btn pri" style="flex:none" onclick="abrirAppBot(null,'${pi.id}','${jsq(b.unit)}')">Abrir</button>` : ''}</div>`;
+}
+function elegirApp(piId, unit) {
+  const pi = piById(piId), b = (st(piId)?.bots || []).find(x => x.unit === unit);
+  if (!pi || !b) return;
+  const actual = appDe(pi, b), apps = appsInstaladas();
+  const mias = a => /^(com\.sergio|com\.svaronam|es\.oporadar|es\.svaro)\./.test(a.pkg);
+  const orden = [...apps.filter(mias), ...apps.filter(a => !mias(a))];
+  const opt = a => `<button class="appopt ${actual?.pkg === a.pkg ? 'sel' : ''}" data-n="${esc(normApp(a.nombre + a.pkg))}" onclick="guardarApp('${piId}','${jsq(unit)}','${jsq(a.pkg)}')">
+    <img class="appic" data-pkg="${esc(a.pkg)}" alt=""><span style="flex:1;min-width:0"><b style="font-size:14.5px">${esc(a.nombre)}</b><small>${esc(a.pkg)}</small></span>${actual?.pkg === a.pkg ? '<span class="g">✓</span>' : ''}</button>`;
+  showModal(`<h2>App de ${esc(b.label)}</h2><p class="note" style="margin:0 0 8px">Se abrirá al tocar su icono.</p>
+    <input id="appq" placeholder="Buscar app…" oninput="filtrarApps(this.value)" autocapitalize="off" style="margin-bottom:8px">
+    <div id="applist" style="max-height:52vh;overflow:auto">${orden.map(opt).join('')}</div>
+    <div class="row2" style="margin-top:10px"><button class="btn" onclick="guardarApp('${piId}','${jsq(unit)}','')">Ninguna (panel web)</button><button class="btn" onclick="guardarApp('${piId}','${jsq(unit)}',null)">Automática</button></div>`);
+  const imgs = [...document.querySelectorAll('#applist img[data-pkg]')];
+  let i = 0; (function lote() { imgs.slice(i, i + 12).forEach(im => { const u = icono(im.dataset.pkg); if (u) im.src = u }); i += 12; if (i < imgs.length) setTimeout(lote, 16) })();
+}
+function filtrarApps(q) { const n = normApp(q); document.querySelectorAll('#applist .appopt').forEach(el => el.style.display = !n || el.dataset.n.includes(n) ? '' : 'none') }
+function guardarApp(piId, unit, pkg) {
+  const m = store.get('pimon.apps', {}), k = piId + '|' + unit;
+  if (pkg === null) delete m[k]; else m[k] = pkg;
+  store.set('pimon.apps', m); closeModal(); render();
 }
 
 // ---------------- actualizar TODO: app + agente y bots de todas las Pi

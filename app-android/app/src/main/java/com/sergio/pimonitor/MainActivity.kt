@@ -5,7 +5,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
+import android.util.Base64
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
@@ -24,7 +27,9 @@ import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -44,6 +49,7 @@ class MainActivity : AppCompatActivity() {
     private val prefs by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     private val uiCache by lazy { File(filesDir, "ui.html") }
     @Volatile private var uiOk = false
+    private val iconos = HashMap<String, String>()
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -205,6 +211,49 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun uiOk() { uiOk = true }
+
+        /** Apps instaladas que se pueden abrir (para asociar cada bot con su app). */
+        @JavascriptInterface
+        fun appsInstaladas(): String {
+            val pm = packageManager
+            val l = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            val vistos = HashSet<String>()
+            val arr = JSONArray()
+            l.sortedBy { it.loadLabel(pm).toString().lowercase() }.forEach {
+                val pkg = it.activityInfo.packageName
+                if (pkg != packageName && vistos.add(pkg))
+                    arr.put(JSONObject().put("pkg", pkg).put("nombre", it.loadLabel(pm).toString()))
+            }
+            return arr.toString()
+        }
+
+        /** Icono real de una app instalada, como imagen PNG (data:...). */
+        @JavascriptInterface
+        fun iconoApp(pkg: String): String = synchronized(iconos) {
+            iconos.getOrPut(pkg) {
+                try {
+                    val d = packageManager.getApplicationIcon(pkg)
+                    val bmp = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
+                    d.setBounds(0, 0, 144, 144); d.draw(Canvas(bmp))
+                    val out = ByteArrayOutputStream()
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    "data:image/png;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                } catch (e: Exception) { "" }
+            }
+        }
+
+        @JavascriptInterface
+        fun abrirApp(pkg: String): Boolean {
+            val i = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+            runOnUiThread { try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { } }
+            return true
+        }
+
+        @JavascriptInterface
+        fun abrirUrl(url: String) {
+            if (!url.startsWith("http://") && !url.startsWith("https://")) return
+            runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e: Exception) { } }
+        }
 
         /** Guarda la interfaz más nueva que ha traído una Pi y recarga la página con ella. */
         @JavascriptInterface
