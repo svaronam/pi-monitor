@@ -5,7 +5,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.JsResult
@@ -18,10 +20,12 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
@@ -38,6 +42,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swipe: SwipeRefreshLayout
     private val red = Executors.newCachedThreadPool()
     private val prefs by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+    private val uiCache by lazy { File(filesDir, "ui.html") }
+    @Volatile private var uiOk = false
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -115,8 +121,38 @@ class MainActivity : AppCompatActivity() {
         })
 
         pedirPermisoAvisos()
-        web.loadUrl("file:///android_asset/index.html")
+        cargarPagina()
         gestionarAvisos(this)
+    }
+
+    /** Fecha de la interfaz que trae la APK (meta pimon-ui que pone GitHub al compilar). */
+    private fun tsAsset(): Long = try {
+        val t = assets.open("index.html").bufferedReader().use { it.readText() }
+        Regex("name=\"pimon-ui\" content=\"(\\d+)\"").find(t)?.groupValues?.get(1)?.toLong() ?: 0L
+    } catch (e: Exception) { 0L }
+
+    /** Usa la interfaz descargada de una Pi si es más nueva que la de la APK; si no, la de la APK. */
+    private fun cargarPagina() {
+        uiOk = false
+        val ts = prefs.getLong("ui_ts", 0L)
+        if (uiCache.isFile && ts > tsAsset()) {
+            web.loadDataWithBaseURL("file:///android_asset/index.html", uiCache.readText(), "text/html", "utf-8", null)
+            // red de seguridad: si la página descargada no arranca en 15 s, se borra y se vuelve a la de la APK
+            web.postDelayed({
+                if (!uiOk) {
+                    uiCache.delete(); prefs.edit().remove("ui_ts").apply()
+                    web.loadUrl("file:///android_asset/index.html")
+                }
+            }, 15_000)
+        } else {
+            if (uiCache.isFile) { uiCache.delete(); prefs.edit().remove("ui_ts").apply() }
+            web.loadUrl("file:///android_asset/index.html")
+        }
+    }
+
+    private fun estadoApk(txt: String, fin: Boolean = false) {
+        val js = "window.__apkEstado&&window.__apkEstado(${JSONObject.quote(txt)},$fin)"
+        web.post { web.evaluateJavascript(js, null) }
     }
 
     override fun onResume() {
@@ -165,6 +201,74 @@ class MainActivity : AppCompatActivity() {
                     .apply()
             } catch (e: Exception) { }
             runOnUiThread { gestionarAvisos(this@MainActivity) }
+        }
+
+        @JavascriptInterface
+        fun uiOk() { uiOk = true }
+
+        /** Guarda la interfaz más nueva que ha traído una Pi y recarga la página con ella. */
+        @JavascriptInterface
+        fun guardarUI(html: String, ts: String) {
+            val n = ts.toLongOrNull() ?: return
+            if (n <= tsAsset() || !html.contains("</html>")) return
+            uiCache.writeText(html)
+            prefs.edit().putLong("ui_ts", n).apply()
+            runOnUiThread { cargarPagina() }
+        }
+
+        @JavascriptInterface
+        fun appVersion(): String {
+            val i = packageManager.getPackageInfo(packageName, 0)
+            @Suppress("DEPRECATION")
+            val code = if (android.os.Build.VERSION.SDK_INT >= 28) i.longVersionCode else i.versionCode.toLong()
+            return JSONObject().put("code", code).put("name", i.versionName ?: "?").toString()
+        }
+
+        /** Descarga la APK nueva de GitHub y abre el instalador de Android. */
+        @JavascriptInterface
+        fun instalarApk(url: String) {
+            if (!url.startsWith("https://github.com/svaronam/pi-monitor/")) return estadoApk("Enlace no válido", true)
+            if (!packageManager.canRequestPackageInstalls()) {
+                estadoApk("Activa «Permitir de esta fuente» para Pi Monitor, vuelve y pulsa Instalar otra vez.", true)
+                runOnUiThread {
+                    try {
+                        startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                    } catch (e: Exception) { }
+                }
+                return
+            }
+            red.execute {
+                try {
+                    val dir = File(cacheDir, "apk").apply { mkdirs() }
+                    val f = File(dir, "PiMonitor.apk")
+                    val con = URL(url).openConnection() as HttpURLConnection
+                    con.instanceFollowRedirects = true
+                    con.connectTimeout = 20_000; con.readTimeout = 60_000
+                    val total = con.contentLengthLong
+                    var hecho = 0L; var ultimo = -1L
+                    con.inputStream.use { ins ->
+                        f.outputStream().use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val n = ins.read(buf); if (n < 0) break
+                                out.write(buf, 0, n); hecho += n
+                                val pc = if (total > 0) hecho * 100 / total else -1
+                                if (pc != ultimo && pc % 10 == 0L) { ultimo = pc; estadoApk("Descargando… $pc %") }
+                            }
+                        }
+                    }
+                    con.disconnect()
+                    estadoApk("Abriendo el instalador…", true)
+                    val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.archivos", f)
+                    runOnUiThread {
+                        startActivity(Intent(Intent.ACTION_VIEW)
+                            .setDataAndType(uri, "application/vnd.android.package-archive")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                } catch (e: Exception) {
+                    estadoApk("Error al descargar: ${e.javaClass.simpleName}", true)
+                }
+            }
         }
 
         /** Pide al servicio que consulte ya (para la notificación de prueba). */

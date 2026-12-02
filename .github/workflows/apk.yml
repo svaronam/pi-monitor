@@ -2,6 +2,8 @@ name: Compilar APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -9,6 +11,8 @@ jobs:
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Preparar la clave de firma (GitHub Secrets)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -26,7 +30,8 @@ jobs:
       - name: Meter la página en la app
         run: |
           mkdir -p app-android/app/src/main/assets
-          cp agente/index.html app-android/app/src/main/assets/index.html
+          TS="$(git log -1 --format=%ct -- agente/index.html)"
+          sed "s/__UI_TS__/$TS/" agente/index.html > app-android/app/src/main/assets/index.html
       - name: Compilar
         working-directory: app-android
         run: gradle assembleDebug --no-daemon
@@ -34,3 +39,12 @@ jobs:
         with:
           name: PiMonitor-apk
           path: app-android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Publicar la APK (la app se actualiza sola desde aquí)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app-android/app/build/outputs/apk/debug/app-debug.apk PiMonitor.apk
+          gh release view apk >/dev/null 2>&1 || gh release create apk --title "Pi Monitor (última APK)" --notes "versionCode=0" --latest
+          gh release upload apk PiMonitor.apk --clobber
+          gh release edit apk --notes "versionCode=$((GITHUB_RUN_NUMBER + 10))"

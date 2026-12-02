@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0F1412">
+<meta name="pimon-ui" content="__UI_TS__">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg">
 <title>Pi Monitor</title>
@@ -231,6 +232,54 @@ window.__piResolve = (id, status, text) => { const f = pending[id]; if (f) { del
 function nativeFetch(url, method, headers, body, timeout) {
   return new Promise(resolve => { const id = ++reqSeq; pending[id] = resolve; NATIVE.http(id, method, url, JSON.stringify(headers), body || '', timeout) });
 }
+
+// ---------------- actualización de la app desde Pi Monitor
+// 1) Interfaz: si alguna Pi (tras su git pull) tiene una página más nueva que la de la APK, se descarga y se usa.
+// 2) APK: GitHub publica cada compilación en la release «apk»; la app la descarga y abre el instalador.
+const UI_TS = +(document.querySelector('meta[name="pimon-ui"]')?.content) || 0;
+const APK_REL = 'https://api.github.com/repos/svaronam/pi-monitor/releases/tags/apk';
+let uiMirada = 0;
+async function revisarUI() {
+  if (!NATIVE || !NATIVE.guardarUI || Date.now() - uiMirada < 10 * 60000) return;
+  uiMirada = Date.now();
+  let mejor = null;
+  for (const pi of pis) {
+    try { const r = await api(pi, '/api/ui', {}, 8000); if (r.ts > UI_TS && (!mejor || r.ts > mejor.ts)) mejor = { pi, ts: r.ts } } catch {}
+  }
+  if (!mejor) return;
+  try {
+    const r = await api(mejor.pi, '/api/ui?html=1', {}, 30000);
+    if (r.html && r.html.includes('pimon-ui') && r.html.includes('</html>')) NATIVE.guardarUI(r.html, String(r.ts));
+  } catch {}
+}
+function appVersion() { try { return JSON.parse(NATIVE.appVersion()) } catch { return { code: 0, name: '?' } } }
+async function buscarApk() {
+  const r = await nativeFetch(APK_REL, 'GET', { 'Accept': 'application/vnd.github+json' }, '', 20000);
+  if (r.status !== 200) throw new Error('No se pudo consultar GitHub (' + r.status + ')');
+  const j = JSON.parse(r.text), code = +((j.body || '').match(/versionCode=(\d+)/) || [])[1] || 0;
+  const a = (j.assets || []).find(x => /\.apk$/.test(x.name));
+  return { code, url: a && a.browser_download_url, mb: a ? (a.size / 1048576).toFixed(1) : '?' };
+}
+async function revisarApk(manual = false) {
+  if (!NATIVE || !NATIVE.instalarApk) return;
+  if (!manual && Date.now() - (store.get('pimon.apkMirada', 0)) < 6 * 3600000) return;
+  store.set('pimon.apkMirada', Date.now());
+  if (manual) showModal('<h2>App</h2><p>Buscando versión nueva…</p>');
+  try {
+    const v = appVersion(), r = await buscarApk();
+    if (r.code > v.code && r.url) {
+      showModal(`<h2>Nueva versión de la app</h2><p>Tienes la ${esc(v.name)}. Hay una más nueva en GitHub (${r.mb} MB).</p>
+        <p class="note">La primera vez Android te pedirá permitir que Pi Monitor instale apps: actívalo y vuelve a pulsar «Instalar».</p>
+        <div class="row2"><button class="btn" onclick="closeModal()">Ahora no</button><button class="btn pri" onclick="instalarApk('${jsq(r.url)}')">Instalar</button></div>`);
+    } else if (manual) showModal(`<h2>App</h2><p>Tienes la última versión (${esc(v.name)}).</p><div class="row2"><span></span><button class="btn pri" onclick="closeModal()">Vale</button></div>`);
+  } catch (e) { if (manual) showModal(`<h2>App</h2><p class="r">${esc(e.message)}</p><div class="row2"><span></span><button class="btn" onclick="closeModal()">Cerrar</button></div>`) }
+}
+function instalarApk(url) { showModal('<h2>Descargando la app…</h2><p id="apkest">Empezando…</p>'); NATIVE.instalarApk(url) }
+window.__apkEstado = (txt, fin) => {
+  const el = document.getElementById('apkest');
+  if (el) el.textContent = txt; else toast(txt, 5000);
+  if (fin) setTimeout(closeModal, 1500);
+};
 
 let pis = loadPis();
 if (NATIVE && pis.length) savePis();
@@ -1123,7 +1172,8 @@ function openSettings() {
   showModal(`<h2>Notificaciones y ajustes</h2>
     ${NATIVE ? `
       <label class="chk"><span>Avisos en este móvil</span><input type="checkbox" id="navisos" ${n.avisos ? 'checked' : ''}></label>
-      <p class="note">El móvil pregunta a tus Pi cada 30 s por Tailscale y te muestra notificaciones de Android. Si una Pi deja de responder, te avisa el propio móvil.</p>`
+      <p class="note">El móvil pregunta a tus Pi cada 30 s por Tailscale y te muestra notificaciones de Android. Si una Pi deja de responder, te avisa el propio móvil.</p>
+      ${NATIVE.instalarApk ? `<div class="kv" style="margin:6px 0 10px"><span>App ${esc(appVersion().name)}</span><button class="btn" onclick="revisarApk(true)">Buscar actualización</button></div>` : ''}`
     : `<p class="note">Llegan por Telegram. Cada Pi vigila a las demás: si una se apaga o se queda sin red, otra te avisa.</p>${tg}`}
     <label class="f">Resumen diario</label>
     <div style="display:flex;gap:10px;align-items:center"><label class="chk" style="flex:1"><span>Mandarlo cada día a las</span><input type="checkbox" id="rzon" ${rz.activo ? 'checked' : ''}></label><input id="rzh" type="time" value="${esc(rz.hora)}" aria-label="Hora del resumen"></div>
@@ -1236,12 +1286,13 @@ if (!NATIVE && !pis.length && location.protocol.startsWith('http') && location.p
   setTimeout(() => { openForm(); $('#furl').value = location.origin; $('#fname').value = location.hostname.split('.')[0] }, 300);
 }
 render(); refreshAll();
+if (NATIVE) { try { NATIVE.uiOk && NATIVE.uiOk() } catch {} setTimeout(() => { revisarUI(); revisarApk() }, 3000) }
 setInterval(() => {
   if (document.hidden || $('#modal').classList.contains('on')) return;
   if (document.activeElement && ['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
   refreshAll();
 }, 15000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshAll() });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshAll(); if (NATIVE) { revisarUI(); revisarApk() } } });
 </script>
 </body>
 </html>

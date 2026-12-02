@@ -10,8 +10,10 @@ android {
         applicationId = "com.sergio.pimonitor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.3.0"
+        // GitHub numera cada compilación: así la app sabe si la APK publicada es más nueva que la instalada
+        val run = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInt()
+        versionCode = 10 + run
+        versionName = "2.4.$run"
     }
     // Clave fija: así cada APK que compila GitHub se instala encima de la anterior sin desinstalar.
     // (Sin esto, cada compilación usa una clave de depuración nueva y Android rechaza la actualización.)

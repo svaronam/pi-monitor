@@ -890,6 +890,30 @@ def actualizar_bot(b, forzar=False):
     return r
 
 
+_UI = {"mtime": None, "ts": 0}
+
+
+def ui_ts():
+    """Fecha (epoch) de la última versión de index.html: la del último commit que la cambió, o la del archivo."""
+    ruta = os.path.join(APP_DIR, "index.html")
+    try:
+        mt = os.path.getmtime(ruta)
+    except OSError:
+        return 0
+    if _UI["mtime"] != mt:
+        code, out, _ = git(APP_DIR, "log", "-1", "--format=%ct", "--", "index.html")
+        _UI.update(mtime=mt, ts=int(out.strip()) if code == 0 and out.strip().isdigit() else int(mt))
+    return _UI["ts"]
+
+
+def pagina_ui():
+    try:
+        with open(os.path.join(APP_DIR, "index.html"), encoding="utf-8") as f:
+            return f.read().replace("__UI_TS__", str(ui_ts()))
+    except OSError:
+        return None
+
+
 def agente_version(fetch=False):
     """Versión del propio agente si corre desde un clon de git (~/pi-monitor/agente)."""
     info = {"version_agente": VERSION, "ruta": APP_DIR}
@@ -1258,11 +1282,10 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(u.query)
         arg = lambda k, d="": (q.get(k) or [d])[0]
         if u.path in ("/", "/index.html"):
-            try:
-                with open(os.path.join(APP_DIR, "index.html"), "rb") as f:
-                    return self.send(200, f.read(), "text/html; charset=utf-8")
-            except OSError:
+            html = pagina_ui()
+            if html is None:
                 return self.send(404, "index.html no encontrado", "text/plain")
+            return self.send(200, html.encode(), "text/html; charset=utf-8")
         if u.path == "/manifest.webmanifest":
             return self.send(200, MANIFEST, "application/manifest+json")
         if u.path == "/icon.svg":
@@ -1303,6 +1326,12 @@ class Handler(BaseHTTPRequestHandler):
             if not b:
                 return self.send(404, {"error": "No existe ese bot"})
             return self.send(200, bot_version(b, fetch=arg("fetch") == "1"))
+        if u.path == "/api/ui":
+            # la APK compara este número con el de su interfaz y, si es más nueva, se la descarga
+            r = {"ts": ui_ts()}
+            if arg("html") == "1":
+                r["html"] = pagina_ui()
+            return self.send(200, r)
         if u.path == "/api/agente/version":
             return self.send(200, agente_version(fetch=arg("fetch") == "1"))
         if u.path == "/api/bots/versiones":
