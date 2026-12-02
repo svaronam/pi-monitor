@@ -196,9 +196,22 @@ def planificar(unit):
                     faltan=[f for f in fich if not os.path.lexists(os.path.join(raiz, f))])
     else:
         nueva = os.path.join(HOME, repo)
-        if os.path.exists(nueva):
+        misma = os.path.exists(nueva) and os.path.realpath(nueva) == os.path.realpath(wd)
+        if os.path.exists(nueva) and not misma:
             return {**plan, "accion": "saltar", "motivo": f"tendría que moverlo a {nueva}, pero ya existe esa carpeta"}
-        plan.update(accion="mover", raiz=nueva, wd_nuevo=os.path.join(nueva, sub).rstrip("/"))
+        sub_files = [f[len(sub):] for f in fich if f.startswith(sub)]
+        plan.update(accion="mover", raiz=nueva, wd_nuevo=os.path.join(nueva, sub).rstrip("/"), misma=misma,
+                    distintos=[sub + f for f in sub_files if os.path.isfile(os.path.join(wd, f))
+                               and not iguales(os.path.join(wd, f), os.path.join(raiz_tmp, sub, f))])
+    # ¿algún archivo distinto parece más nuevo en la Pi que en GitHub? (cambios que nunca se subieron)
+    base = plan["raiz"] if plan["accion"] == "aqui" else wd
+    nuevos_pi = []
+    for f in plan["distintos"]:
+        local = os.path.join(base, f if plan["accion"] == "aqui" else f[len(sub):])
+        _, ct, _ = git(raiz_tmp, "log", "-1", "--format=%ct", "--", f)
+        if ct.strip() and os.path.getmtime(local) > int(ct.strip()) + 60:
+            nuevos_pi.append(f)
+    plan["nuevos_pi"] = nuevos_pi
     return plan
 
 
@@ -210,6 +223,9 @@ def mostrar(plan):
     print(f"● {u}  ←  {OWNER}/{plan['repo']}" + (f" (carpeta {plan['sub'].rstrip('/')}/ del repo)" if plan["sub"] else ""))
     if plan["accion"] == "aqui":
         print(f"    se convierte en su sitio: {plan['raiz']}")
+    elif plan.get("misma"):
+        print(f"    se reorganiza como el repo: el código pasa a {plan['wd_nuevo']} y el servicio con él")
+        print(f"    (se copian todos tus datos; la carpeta de ahora se guarda como {plan['wd']}.antes-git-…)")
     else:
         print(f"    se clona en {plan['raiz']} y el servicio pasa a {plan['wd_nuevo']}")
         print(f"    (se copian todos tus datos de {plan['wd']}; la carpeta vieja se queda como copia)")
@@ -217,11 +233,13 @@ def mostrar(plan):
     if plan["distintos"]:
         print(f"; {len(plan['distintos'])} son distintos en la Pi y quedarán como en GitHub (con copia):")
         for f in plan["distintos"][:8]:
-            print(f"      ~ {f}")
+            print(f"      ~ {f}" + ("   ⚠ en la Pi es más nuevo que en GitHub" if f in plan.get("nuevos_pi", []) else ""))
         if len(plan["distintos"]) > 8:
             print(f"      … y {len(plan['distintos']) - 8} más")
     else:
         print()
+    if plan.get("nuevos_pi"):
+        print("    ⚠ NO se aplicará: la Pi tiene cambios que no están en GitHub. Súbelos antes (o usa --forzar " + u + ")")
 
 
 def aplicar(plan):
@@ -230,11 +248,11 @@ def aplicar(plan):
     copia = os.path.join(COPIAS, f"{u[:-8]}-{ts}")
     puertos_antes = puertos(u)
     os.makedirs(copia, exist_ok=True)
-    base = plan.get("raiz") if plan["accion"] == "aqui" else wd
     for f in plan["distintos"]:  # lo único que se sobrescribe
+        src = os.path.join(plan["raiz"], f) if plan["accion"] == "aqui" else os.path.join(wd, f[len(plan["sub"]):])
         dst = os.path.join(copia, f)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copy2(os.path.join(base, f), dst)
+        shutil.copy2(src, dst)
 
     if plan["accion"] == "aqui":
         raiz = plan["raiz"]
@@ -254,6 +272,10 @@ def aplicar(plan):
                     pass
     else:
         raiz, nuevo = plan["raiz"], plan["wd_nuevo"]
+        if plan.get("misma"):
+            apartada = wd.rstrip("/") + f".antes-git-{ts}"
+            os.rename(wd, apartada)
+            wd = apartada
         shutil.move(os.path.join(plan["tmp"], "r"), raiz)
         # datos: todo lo de la carpeta vieja que no es del repo (y sin pisar lo del repo)
         for actual, dirs, files in os.walk(wd):
@@ -270,7 +292,7 @@ def aplicar(plan):
                         shutil.copy2(os.path.join(actual, f), dst)
         unidad = plan["props"].get("FragmentPath")
         shutil.copy2(unidad, os.path.join(copia, os.path.basename(unidad)))
-        texto = open(unidad).read().replace(wd.rstrip("/"), nuevo)
+        texto = open(unidad).read().replace(plan["wd"].rstrip("/"), nuevo)
         p = subprocess.run(["sudo", "tee", unidad], input=texto, text=True, capture_output=True)
         if p.returncode != 0:
             shutil.rmtree(raiz, ignore_errors=True)
@@ -281,12 +303,14 @@ def aplicar(plan):
             subprocess.run(["sudo", "cp", os.path.join(copia, os.path.basename(unidad)), unidad])
             sh(["sudo", "systemctl", "daemon-reload"])
             shutil.move(raiz, raiz + f".fallido-{ts}")
+            if plan.get("misma"):
+                os.rename(wd, plan["wd"])  # la carpeta original vuelve a su sitio
 
     sh(["sudo", "systemctl", "restart", u], timeout=120)
     if espera_activo(u, puertos_antes):
         print(f"  ✓ {u}: convertido y funcionando" + (f" (copia de lo cambiado en {copia})" if plan["distintos"] else ""))
         if plan["accion"] == "mover":
-            print(f"    cuando compruebes que todo está bien, puedes borrar la carpeta vieja: rm -rf {wd}")
+            print(f"    cuando compruebes que todo está bien, puedes borrar la copia vieja: rm -rf {wd}")
         return True
     print(f"  ✗ {u}: no arranca con la versión de GitHub; deshago y lo dejo como estaba")
     deshacer()
@@ -300,6 +324,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--aplicar", action="store_true")
     ap.add_argument("--solo", nargs="*", help="solo estos servicios")
+    ap.add_argument("--forzar", nargs="*", default=[], help="aplicar aunque la Pi tenga cambios más nuevos que GitHub")
     a = ap.parse_args()
     if os.geteuid() == 0:
         sys.exit("Ejecútalo como tu usuario, sin sudo (las carpetas tienen que seguir siendo tuyas).")
@@ -318,6 +343,9 @@ def main():
         print()
         for plan in planes:
             if plan["accion"] in ("aqui", "mover"):
+                if plan.get("nuevos_pi") and plan["unit"] not in a.forzar:
+                    print(f"  – {plan['unit']}: lo salto (la Pi tiene cambios que no están en GitHub)")
+                    continue
                 try:
                     aplicar(plan)
                 except Exception as e:
