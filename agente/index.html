@@ -194,6 +194,8 @@ label.chk small{font-size:12px;color:var(--mut)}
 .note{font-size:12px;color:var(--mut);line-height:1.4}
 svg{flex:none}
 @media (max-width:360px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles b{font-size:19px}}
+.ib{position:relative}
+.badge-num{position:absolute;top:-6px;right:-6px;background:#3B82F6;color:#fff;font:700 11px/17px var(--sans,system-ui);min-width:17px;padding:0 5px;border-radius:9px;text-align:center}
 </style>
 </head>
 <body>
@@ -281,6 +283,7 @@ window.__apkEstado = (txt, fin) => {
   if (fin) setTimeout(closeModal, 1500);
 };
 
+const UPD = { n: 0, t: 0, pis: {}, apk: null };   // estado de «Actualizaciones»
 let pis = loadPis();
 if (NATIVE && pis.length) savePis();
 let settings = Object.assign({ telegram: { token: '', chat_id: '' }, alerts: { temp: 75, disk: 90, offline_after: 3, boot: true, shutdown: true }, heartbeat_url: '', resumen: { activo: true, hora: '22:00' } }, store.get('pimon.settings', {}));
@@ -542,6 +545,7 @@ function renderInicio() {
   const bots = allBots();
   const nBots = bots.filter(x => !/^pi-agent/.test(x.b.unit)).length;
   setTop(`<div class="top"><div class="t"><h1>Pi Monitor${selfAddr() ? `<span class="selfad" title="Dirección de esta web">${esc(selfAddr())}</span>` : ''}</h1><span class="sub">${pis.length} Raspberry · ${nBots} bots${NATIVE ? ' · por Tailscale' : ''}</span></div>
+    <button class="ib" aria-label="Actualizaciones" onclick="openUpdatesAll()">${ICO.down}${UPD.n ? `<span class="badge-num">${UPD.n}</span>` : ''}</button>
     <button class="ib" aria-label="Actualizar" onclick="toast('Actualizando…',1000);refreshAll()">${ICO.refresh}</button>
     <button class="ib" aria-label="Notificaciones y ajustes" onclick="openSettings()">${ICO.bell}${pis.some(p => health(cache[p.id]).lvl === 'bad') ? '<span class="badge-dot" style="background:var(--bad)"></span>' : ''}</button></div>`);
   if (!pis.length) {
@@ -1081,6 +1085,94 @@ async function doUpdateAgent(piId, forzar = false) {
   await refreshOne(pi);
 }
 
+// ---------------- actualizar TODO: app + agente y bots de todas las Pi
+async function comprobarTodo(forzar = false) {
+  if (!pis.length || (!forzar && Date.now() - UPD.t < 30 * 60000)) return UPD;
+  UPD.t = Date.now();
+  await Promise.all(pis.map(async pi => {
+    const [b, ag] = await Promise.all([
+      api(pi, '/api/bots/versiones?fetch=1', {}, 180000).catch(e => ({ error: e.message })),
+      api(pi, '/api/agente/version?fetch=1', {}, 90000).catch(() => null)]);
+    UPD.pis[pi.id] = { bots: b.bots || [], error: b.error, ag };
+  }));
+  UPD.apk = null;
+  if (NATIVE && NATIVE.instalarApk) {
+    try { const r = await buscarApk(), v = appVersion(); UPD.apk = { ...r, actual: v, nueva: r.code > v.code && !!r.url } } catch {}
+  }
+  UPD.n = (UPD.apk?.nueva ? 1 : 0) + Object.values(UPD.pis).reduce((n, p) =>
+    n + p.bots.filter(b => b.pendientes > 0).length + (p.ag?.pendientes > 0 ? 1 : 0), 0);
+  if (route.v === 'inicio' && !$('#modal').classList.contains('on')) render();
+  return UPD;
+}
+async function openUpdatesAll() {
+  showModal('<h2>Actualizaciones</h2><p>Buscando versiones nuevas en GitHub…</p>');
+  await comprobarTodo(true);
+  const linea = (n, v, c) => `<div class="kv" style="padding:6px 0;border-top:1px solid var(--line)"><span>${n}</span><span class="mono" style="font-size:12.5px;text-align:right;color:${c}">${v}</span></div>`;
+  const NEW = 'var(--blue-txt)', OK = 'var(--ok-txt)', MUT = 'var(--mut)';
+  let h = '';
+  if (UPD.apk) {
+    h += `<div style="font-weight:600;margin:10px 0 2px">App del móvil</div>` + (UPD.apk.nueva
+      ? linea('Pi Monitor (APK)', `<a href="#" style="color:${NEW}" onclick="event.preventDefault();instalarApk('${jsq(UPD.apk.url)}')">nueva (${UPD.apk.mb} MB) · instalar</a>`, NEW)
+      : linea('Pi Monitor (APK)', esc(UPD.apk.actual.name) + ' · al día', OK));
+  }
+  for (const pi of pis) {
+    const p = UPD.pis[pi.id] || { bots: [] };
+    h += `<div style="font-weight:600;margin:12px 0 2px;display:flex;align-items:center;gap:7px"><span class="dot sm ${health(cache[pi.id]).lvl}"></span>${esc(pi.name)}</div>`;
+    if (p.error) { h += `<p class="r" style="font-size:13px;margin:4px 0">${esc(p.error)}</p>`; continue }
+    const ag = p.ag;
+    h += linea('Pi Monitor (agente)', !ag ? 'versión antigua' : !ag.git ? 'sin git' : ag.pendientes ? `${esc(ag.version)} → ${esc(ag.version_remota)}` : 'al día',
+      ag?.pendientes ? NEW : ag?.git ? OK : MUT);
+    const pend = p.bots.filter(b => b.pendientes > 0), aldia = p.bots.filter(b => b.git && !b.pendientes && !b.error), sin = p.bots.filter(b => !b.git), err = p.bots.filter(b => b.git && b.error);
+    pend.forEach(b => h += linea(esc(b.label), `${esc(b.version)} → ${esc(b.version_remota)}`, NEW));
+    err.forEach(b => h += linea(esc(b.label), 'error', 'var(--bad-txt, #F87171)'));
+    if (aldia.length) h += linea(aldia.length <= 2 ? aldia.map(b => esc(b.label)).join(', ') : `${aldia.length} bots`, 'al día', OK);
+    if (sin.length) h += linea(sin.map(b => esc(b.label)).join(', '), 'sin git', MUT);
+  }
+  const nPi = UPD.n - (UPD.apk?.nueva ? 1 : 0);
+  showModal(`<h2>Actualizaciones</h2><p class="note" style="margin:0">Revisado en GitHub ahora mismo</p>${h}
+    <div class="row2" style="margin-top:14px"><button class="btn" onclick="closeModal()">Cerrar</button>
+    <button class="btn pri" onclick="${nPi ? 'doUpdateEverything()' : 'closeModal()'}">${nPi ? `Actualizar todo (${nPi})` : 'Todo al día'}</button></div>`);
+}
+async function doUpdateEverything() {
+  const objetivo = pis.filter(pi => { const p = UPD.pis[pi.id]; return p && (p.bots.some(b => b.pendientes > 0) || p.ag?.pendientes > 0) });
+  const estado = {};
+  const pinta = fin => showModal(`<h2>${fin ? 'Resultado' : 'Actualizando…'}</h2>
+    ${fin ? '' : '<p class="note">Las Pi a la vez. Primero los bots y al final el agente, que se reinicia solo. Puede tardar unos minutos.</p>'}
+    ${objetivo.map(pi => { const e = estado[pi.id] || { filas: [], hecho: false };
+      return `<div style="font-weight:600;margin:12px 0 4px">${esc(pi.name)}${e.hecho ? '' : ' <span class="note">· en curso…</span>'}</div>${e.filas.join('')}` }).join('')}
+    <div class="row2" style="margin-top:14px"><span></span>${fin ? '<button class="btn pri" onclick="closeModal()">Hecho</button>' : ''}</div>`);
+  const fila = (ico, n, txt, col, extra = '') => `<div style="padding:6px 0;border-top:1px solid var(--line)"><div class="kv"><span>${ico} ${esc(n)}</span><span style="font-size:13px;color:${col}">${txt}</span></div>${extra}</div>`;
+  pinta(false);
+  await Promise.all(objetivo.map(async pi => {
+    const e = estado[pi.id] = { filas: [], hecho: false }, p = UPD.pis[pi.id];
+    if (p.bots.some(b => b.pendientes > 0)) {
+      try {
+        const r = await post(pi, '/api/bots/update-all', {}, 1800000);
+        r.bots.filter(b => b.estado === 'actualizado' || b.estado === 'error').forEach(b => e.filas.push(b.estado === 'actualizado'
+          ? fila('✓', b.label, 'actualizado' + (b.version ? ' · ' + esc(b.version) : ''), 'var(--ok-txt)', b.aviso ? `<div class="note">${esc(b.aviso)}</div>` : '')
+          : fila('⚠', b.label, b.cambios_locales ? 'cambios a mano' : 'error', 'var(--blue-txt)',
+              `<div class="note">${esc(b.error || '')}${b.cambios_locales ? ' — fuérzalo desde su ficha' : ''}</div>`)));
+      } catch (err) { e.filas.push(fila('⚠', 'Bots', esc(err.message), 'var(--bad-txt, #F87171)')) }
+      pinta(false);
+    }
+    if (p.ag?.pendientes > 0) {
+      try {
+        const r = await post(pi, '/api/agente/update', {}, 180000);
+        if (r.cambiado) await new Promise(ok => setTimeout(ok, 6000));
+        e.filas.push(fila('✓', 'Pi Monitor (agente)', 'actualizado · reiniciado', 'var(--ok-txt)',
+          r.ayudante_al_dia === false ? '<div class="note">Ejecuta una vez: cd ~/pi-monitor/agente && sudo bash install.sh</div>' : ''));
+      } catch (err) {
+        e.filas.push(err.status === 409 && err.data?.puede_forzar
+          ? fila('⚠', 'Pi Monitor (agente)', 'cambios a mano', 'var(--blue-txt)', `<button class="btn blue full" style="margin-top:6px" onclick="doUpdateAgent('${pi.id}', true)">Forzar agente de ${esc(pi.name)}</button>`)
+          : fila('⚠', 'Pi Monitor (agente)', esc(err.message), 'var(--bad-txt, #F87171)'));
+      }
+    }
+    e.hecho = true; pinta(false);
+  }));
+  pinta(true);
+  UPD.t = 0; comprobarTodo(true).then(() => {}); refreshAll();
+}
+
 // ---------------- alta, edición y baja de bots
 const SYS_RE = /^(systemd-|dbus|getty|serial-getty|cloud-|console-|keyboard-|alsa-|avahi|bluetooth|bthelper|cron|dphys|e2scrub|fake-hwclock|hciuart|ifup|kmod|modprobe|networking|NetworkManager|nfs|polkit|raspi-|rng-|rpi-|rsyslog|ssh|sshswitch|triggerhappy|udisks|user@|user-runtime|wpa_supplicant|apt-|man-db|logrotate|plymouth|ModemManager|dhcpcd|accounts-daemon|lightdm|rtkit|smbd|nmbd|samba|winbind|tailscaled|pi-agent|lvm2|setvtrgb|sudo|ufw|unattended|zram|wayvnc|colord|cups|packagekit|haveged|udev|chrony|ntp|initrd|emergency|rescue|nftables|iptables|glamor|regenerate|resize2fs|sys-|blk-|dmesg|fstrim|getty-static|kbd|lm-sensors|nmbd|quotaon|rc-local|rpcbind|ssh-|swap|thermald|upower|wtmpdb|x11-common|containerd|docker)/i;
 function addBot(piId) {
@@ -1173,7 +1265,7 @@ function openSettings() {
     ${NATIVE ? `
       <label class="chk"><span>Avisos en este móvil</span><input type="checkbox" id="navisos" ${n.avisos ? 'checked' : ''}></label>
       <p class="note">El móvil pregunta a tus Pi cada 30 s por Tailscale y te muestra notificaciones de Android. Si una Pi deja de responder, te avisa el propio móvil.</p>
-      ${NATIVE.instalarApk ? `<div class="kv" style="margin:6px 0 10px"><span>App ${esc(appVersion().name)}</span><button class="btn" onclick="revisarApk(true)">Buscar actualización</button></div>` : ''}`
+`
     : `<p class="note">Llegan por Telegram. Cada Pi vigila a las demás: si una se apaga o se queda sin red, otra te avisa.</p>${tg}`}
     <label class="f">Resumen diario</label>
     <div style="display:flex;gap:10px;align-items:center"><label class="chk" style="flex:1"><span>Mandarlo cada día a las</span><input type="checkbox" id="rzon" ${rz.activo ? 'checked' : ''}></label><input id="rzh" type="time" value="${esc(rz.hora)}" aria-label="Hora del resumen"></div>
@@ -1287,12 +1379,13 @@ if (!NATIVE && !pis.length && location.protocol.startsWith('http') && location.p
 }
 render(); refreshAll();
 if (NATIVE) { try { NATIVE.uiOk && NATIVE.uiOk() } catch {} setTimeout(() => { revisarUI(); revisarApk() }, 3000) }
+setTimeout(() => comprobarTodo(), 5000);
 setInterval(() => {
   if (document.hidden || $('#modal').classList.contains('on')) return;
   if (document.activeElement && ['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
   refreshAll();
 }, 15000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshAll(); if (NATIVE) { revisarUI(); revisarApk() } } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshAll(); comprobarTodo(); if (NATIVE) { revisarUI(); revisarApk() } } });
 </script>
 </body>
 </html>
