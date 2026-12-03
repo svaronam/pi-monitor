@@ -153,5 +153,5 @@ object Alarma {
 }
 
 class PararAlarmaReceiver : BroadcastReceiver() {
-    override fun onReceive(ctx: Context, intent: Intent) = Alarma.parar(ctx)
+    override fun onReceive(ctx: Context, intent: Intent) { Alarma.parar(ctx) }
 }
