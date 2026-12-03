@@ -424,13 +424,15 @@ class Eventos:
             self.data = {"ultimo": int(d.get("ultimo", 0)), "eventos": d["eventos"][-MAX_EVENTOS:]}
         self.ratelimit = {}
 
-    def add(self, titulo, msg, prio=3, bot=None, cat="sistema", tipo="aviso"):
+    def add(self, titulo, msg, prio=3, bot=None, cat="sistema", tipo="aviso", alarma=False):
         with self.lock:
             self.data["ultimo"] += 1
             ev = {"id": self.data["ultimo"], "ts": int(time.time()), "host": HOST,
                   "titulo": titulo, "msg": msg, "prio": prio, "cat": cat, "tipo": tipo}
             if bot:
                 ev["bot"] = bot
+            if alarma:
+                ev["alarma"] = True   # aviso clave: el móvil lo hace sonar como un despertador
             self.data["eventos"].append(ev)
             self.data["eventos"] = self.data["eventos"][-MAX_EVENTOS:]
             save_json(EVENTS_PATH, self.data)
@@ -1669,7 +1671,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(200, {"ok": True, "bots": res})
 
     def p_evento(self, data):
-        """Un bot avisa de algo: {"bot": "wallabot", "titulo": "...", "msg": "...", "prio": 3}."""
+        """Un bot avisa de algo: {"bot": "wallabot", "titulo": "...", "msg": "...", "prio": 3, "alarma": false}.
+        Con "alarma": true el móvil suena como un despertador aunque esté en silencio (solo para avisos clave)."""
         b = find_bot(data.get("bot") or data.get("unit"))
         titulo = str(data.get("titulo") or "").strip()[:200]
         if not titulo:
@@ -1685,7 +1688,8 @@ class Handler(BaseHTTPRequestHandler):
         if b:
             LAT.mark(b["unit"])
             GUARD.latido(b["unit"])
-        ev = EV.add(titulo, str(data.get("msg") or "")[:1000], prio, bot=name, cat=cat, tipo="bot")
+        ev = EV.add(titulo, str(data.get("msg") or "")[:1000], prio, bot=name, cat=cat, tipo="bot",
+                    alarma=data.get("alarma") is True)
         return self.send(200, {"ok": True, "id": ev["id"]})
 
     def p_latido(self, data):

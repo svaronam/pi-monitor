@@ -212,6 +212,31 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun uiOk() { uiOk = true }
 
+        // ---- alarma para avisos clave
+        @JavascriptInterface
+        fun getAlarma(): String = JSONObject()
+            .put("on", Alarma.activada(this@MainActivity))
+            .put("pantalla", Alarma.pantallaCompletaPermitida(this@MainActivity)).toString()
+
+        @JavascriptInterface
+        fun setAlarma(on: Boolean) { prefs.edit().putBoolean("alarma_on", on).apply() }
+
+        @JavascriptInterface
+        fun probarAlarma() {
+            Alarma.sonar(this@MainActivity, "🧪 Prueba de alarma",
+                "Así sonará cuando salgan las notas u otro aviso clave, aunque el móvil esté en silencio.")
+        }
+
+        @JavascriptInterface
+        fun permisoPantallaCompleta() {
+            if (android.os.Build.VERSION.SDK_INT < 34) return
+            runOnUiThread {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
+                } catch (e: Exception) { }
+            }
+        }
+
         /** Apps instaladas que se pueden abrir (para asociar cada bot con su app). */
         @JavascriptInterface
         fun appsInstaladas(): String {

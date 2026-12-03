@@ -1167,6 +1167,18 @@ function guardarApp(piId, unit, pkg) {
   store.set('pimon.apps', m); closeModal(); render();
 }
 
+// ---------------- alarma para avisos clave (p. ej. las notas de gsi-alerta)
+function alarmaEstado() { try { return JSON.parse(NATIVE.getAlarma()) } catch { return null } }
+function alarmaHtml() {
+  const a = NATIVE && NATIVE.getAlarma ? alarmaEstado() : null;
+  if (!a) return '';
+  return `<div class="sep"></div>
+    <div class="kv"><span><b>Alarma en avisos clave</b><br><span class="note">Suena como un despertador aunque el móvil esté en silencio. Ahora: notas de gsi-alerta.</span></span>
+      <button class="sw ${a.on ? 'on' : ''}" role="switch" aria-checked="${a.on}" aria-label="Alarma en avisos clave" onclick="NATIVE.setAlarma(${!a.on});openSettings()"><i></i></button></div>
+    ${a.pantalla ? '' : `<p class="note w" style="margin:6px 0">Para que salga a pantalla completa con el móvil bloqueado, permite a Pi Monitor mostrar avisos a pantalla completa. <a href="#" onclick="event.preventDefault();NATIVE.permisoPantallaCompleta()">Activar</a></p>`}
+    <button class="btn full" style="margin-top:8px" onclick="NATIVE.probarAlarma()">⏰ Probar alarma</button>`;
+}
+
 // ---------------- actualizar TODO: app + agente y bots de todas las Pi
 async function comprobarTodo(forzar = false) {
   if (!pis.length || (!forzar && Date.now() - UPD.t < 30 * 60000)) return UPD;
@@ -1346,6 +1358,7 @@ function openSettings() {
     ${NATIVE ? `
       <label class="chk"><span>Avisos en este móvil</span><input type="checkbox" id="navisos" ${n.avisos ? 'checked' : ''}></label>
       <p class="note">El móvil pregunta a tus Pi cada 30 s por Tailscale y te muestra notificaciones de Android. Si una Pi deja de responder, te avisa el propio móvil.</p>
+      ${alarmaHtml()}
 `
     : `<p class="note">Llegan por Telegram. Cada Pi vigila a las demás: si una se apaga o se queda sin red, otra te avisa.</p>${tg}`}
     <label class="f">Resumen diario</label>

@@ -159,7 +159,12 @@ class AvisosService : Service() {
                     for (i in 0 until arr.length()) {
                         val e = arr.getJSONObject(i)
                         val eid = e.optLong("id")
-                        mostrar(idEvento(id, eid), e.optString("titulo"), e.optString("msg"), e.optInt("prio", 3))
+                        if (e.optBoolean("alarma") && Alarma.activada(this)) {
+                            // aviso clave (p. ej. notas de gsi-alerta): suena como un despertador aunque esté en silencio
+                            Alarma.sonar(this, e.optString("titulo"), e.optString("msg"))
+                        } else {
+                            mostrar(idEvento(id, eid), e.optString("titulo"), e.optString("msg"), e.optInt("prio", 3))
+                        }
                     }
                 }
                 // Primera vez (o la Pi reinició su historial): solo apuntamos dónde vamos, sin avisar de lo antiguo
