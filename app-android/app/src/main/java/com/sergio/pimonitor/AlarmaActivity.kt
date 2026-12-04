@@ -63,6 +63,9 @@ class AlarmaActivity : Activity() {
             addView(boton("Parar", Color.parseColor("#4ADE80"), Color.parseColor("#0F1412")) {
                 Alarma.parar(this@AlarmaActivity); finish()
             })
+            addView(boton("Parar y pausar 2 h", Color.parseColor("#1C2420"), Color.WHITE) {
+                Alarma.pausar(this@AlarmaActivity, System.currentTimeMillis() + 2 * 3600_000L); finish()
+            })
             addView(boton("Parar y abrir Pi Monitor", Color.parseColor("#1C2420"), Color.WHITE) {
                 Alarma.parar(this@AlarmaActivity)
                 startActivity(Intent(this@AlarmaActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

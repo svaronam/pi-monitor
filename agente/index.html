@@ -567,7 +567,7 @@ function renderInicio() {
   const t0 = new Date(); t0.setHours(0, 0, 0, 0);
   const hoy = allEvents().filter(e => e.ts * 1000 >= t0).length;
   const iss = topIssue();
-  $('#view').innerHTML = `
+  $('#view').innerHTML = `${avisoPausa()}
     <div class="tiles">
       <div class="tile"><b class="g">${activos}</b><span>bots activos</span></div>
       <div class="tile"><b class="${aviso ? 'w' : ''}">${aviso}</b><span>con aviso</span></div>
@@ -1176,7 +1176,34 @@ function alarmaHtml() {
     <div class="kv"><span><b>Alarma en avisos clave</b><br><span class="note">Suena como un despertador aunque el móvil esté en silencio. Ahora: notas de gsi-alerta.</span></span>
       <button class="sw ${a.on ? 'on' : ''}" role="switch" aria-checked="${a.on}" aria-label="Alarma en avisos clave" onclick="NATIVE.setAlarma(${!a.on});openSettings()"><i></i></button></div>
     ${a.pantalla ? '' : `<p class="note w" style="margin:6px 0">Para que salga a pantalla completa con el móvil bloqueado, permite a Pi Monitor mostrar avisos a pantalla completa. <a href="#" onclick="event.preventDefault();NATIVE.permisoPantallaCompleta()">Activar</a></p>`}
+    ${a.on ? pausaHtml(a) : ''}
     <button class="btn full" style="margin-top:8px" onclick="NATIVE.probarAlarma()">⏰ Probar alarma</button>`;
+}
+const horaCorta = ms => new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) +
+  (new Date(ms).toDateString() !== new Date().toDateString() ? ' de mañana' : '');
+function pausaHtml(a) {
+  if (a.pausa_hasta) return `<div class="kv" style="margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px">
+      <span>⏸ En pausa hasta las <b>${horaCorta(a.pausa_hasta)}</b><br><span class="note">Los avisos clave llegarán como notificación normal; si llega alguno, la alarma sonará al terminar la pausa.</span></span>
+      <button class="btn" style="flex:none" onclick="pausarAlarma(0)">Reanudar</button></div>`;
+  return `<div style="margin-top:10px"><span class="note">Pausar la alarma (cine, reunión…):</span>
+    <div class="row2" style="margin-top:6px;flex-wrap:wrap;gap:6px">${[[60, '1 h'], [120, '2 h'], [180, '3 h']].map(([m, t]) =>
+      `<button class="btn" style="flex:1" onclick="pausarAlarma(${m})">${t}</button>`).join('')}
+      <button class="btn" style="flex:1.6" onclick="pausarAlarma('manana')">Hasta mañana 9:00</button></div></div>`;
+}
+function pausarAlarma(m) {
+  let hasta = 0;
+  if (m === 'manana') { const d = new Date(); d.setDate(d.getDate() + (d.getHours() < 9 ? 0 : 1)); d.setHours(9, 0, 0, 0); hasta = d.getTime() }
+  else if (m) hasta = Date.now() + m * 60000;
+  NATIVE.pausarAlarma(String(hasta));
+  toast(hasta ? 'Alarma en pausa hasta las ' + horaCorta(hasta) : 'Alarma reanudada', 2500);
+  if ($('#modal').classList.contains('on')) openSettings(); else render();
+}
+function avisoPausa() {
+  const a = NATIVE && NATIVE.getAlarma ? alarmaEstado() : null;
+  if (!a || !a.on || !a.pausa_hasta) return '';
+  return `<div class="kv" style="margin-bottom:10px;padding:10px 14px;border:1px solid #6B5A1E;background:#2A2410;border-radius:14px;font-size:14px">
+    <span>⏸ Alarma en pausa hasta las <b>${horaCorta(a.pausa_hasta)}</b></span>
+    <a href="#" style="color:#FACC15;font-weight:600" onclick="event.preventDefault();pausarAlarma(0)">Reanudar</a></div>`;
 }
 
 // ---------------- actualizar TODO: app + agente y bots de todas las Pi

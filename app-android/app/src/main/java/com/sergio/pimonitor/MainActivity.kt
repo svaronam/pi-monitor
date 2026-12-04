@@ -216,7 +216,16 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun getAlarma(): String = JSONObject()
             .put("on", Alarma.activada(this@MainActivity))
-            .put("pantalla", Alarma.pantallaCompletaPermitida(this@MainActivity)).toString()
+            .put("pantalla", Alarma.pantallaCompletaPermitida(this@MainActivity))
+            .put("pausa_hasta", if (Alarma.enPausa(this@MainActivity)) Alarma.pausaHasta(this@MainActivity) else 0L).toString()
+
+        /** Pausa la alarma hasta ese momento (epoch en ms); 0 = reanudar ya. */
+        @JavascriptInterface
+        fun pausarAlarma(hasta: String) {
+            val ms = hasta.toDoubleOrNull()?.toLong() ?: return
+            Alarma.pausar(this@MainActivity, ms)
+            if (ms == 0L) Alarma.revisarFinPausa(this@MainActivity)
+        }
 
         @JavascriptInterface
         fun setAlarma(on: Boolean) { prefs.edit().putBoolean("alarma_on", on).apply() }

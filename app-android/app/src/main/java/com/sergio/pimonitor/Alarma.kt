@@ -40,6 +40,29 @@ object Alarma {
     fun activada(ctx: Context) =
         ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).getBoolean("alarma_on", true)
 
+    // ---- pausa (cine, reunión…): mientras dura, los avisos clave llegan como notificación normal,
+    // y si llegó alguno, la alarma suena al acabar la pausa para que no se te pase.
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+    fun pausaHasta(ctx: Context): Long = prefs(ctx).getLong("alarma_pausa_hasta", 0L)
+    fun enPausa(ctx: Context) = pausaHasta(ctx) > System.currentTimeMillis()
+    fun pausar(ctx: Context, hasta: Long) {
+        prefs(ctx).edit().putLong("alarma_pausa_hasta", hasta).apply()
+        if (sonando()) parar(ctx)
+    }
+    fun guardarPendiente(ctx: Context, tit: String, msg: String) {
+        prefs(ctx).edit().putString("alarma_pendiente_t", tit).putString("alarma_pendiente_m", msg).apply()
+    }
+
+    /** Si la pausa ya ha terminado y llegó un aviso clave durante ella, suena ahora. */
+    fun revisarFinPausa(ctx: Context) {
+        val p = prefs(ctx)
+        if (p.getLong("alarma_pausa_hasta", 0L) == 0L || enPausa(ctx)) return
+        val t = p.getString("alarma_pendiente_t", null)
+        val m = p.getString("alarma_pendiente_m", "") ?: ""
+        p.edit().remove("alarma_pausa_hasta").remove("alarma_pendiente_t").remove("alarma_pendiente_m").apply()
+        if (t != null && activada(ctx)) sonar(ctx, t, "Llegó mientras la alarma estaba en pausa.\n$m")
+    }
+
     fun sonando() = player != null
 
     fun sonar(ctx: Context, tit: String, msg: String) = main.post {

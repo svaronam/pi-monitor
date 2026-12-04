@@ -79,6 +79,7 @@ class AvisosService : Service() {
     }
 
     private fun revisar() {
+        Alarma.revisarFinPausa(this)
         val pis = try { JSONArray(prefs.getString("pis", "[]")) } catch (e: Exception) { JSONArray() }
         if (pis.length() == 0) {
             actualizarFija("Sin Raspberry configuradas")
@@ -159,7 +160,11 @@ class AvisosService : Service() {
                     for (i in 0 until arr.length()) {
                         val e = arr.getJSONObject(i)
                         val eid = e.optLong("id")
-                        if (e.optBoolean("alarma") && Alarma.activada(this)) {
+                        if (e.optBoolean("alarma") && Alarma.activada(this) && Alarma.enPausa(this)) {
+                            // en pausa: notificación normal (respeta el silencio) y suena al acabar la pausa
+                            Alarma.guardarPendiente(this, e.optString("titulo"), e.optString("msg"))
+                            mostrar(idEvento(id, eid), "⏸ " + e.optString("titulo"), e.optString("msg"), 5)
+                        } else if (e.optBoolean("alarma") && Alarma.activada(this)) {
                             // aviso clave (p. ej. notas de gsi-alerta): suena como un despertador aunque esté en silencio
                             Alarma.sonar(this, e.optString("titulo"), e.optString("msg"))
                         } else {
