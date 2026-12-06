@@ -307,10 +307,21 @@ class MainActivity : AppCompatActivity() {
             return JSONObject().put("code", code).put("name", i.versionName ?: "?").toString()
         }
 
+        /** Versión instalada de otra app (p. ej. com.sergio.cartera); "" si no está instalada. */
+        @JavascriptInterface
+        fun versionDe(pkg: String): String = try {
+            val i = packageManager.getPackageInfo(pkg, 0)
+            @Suppress("DEPRECATION")
+            val code = if (android.os.Build.VERSION.SDK_INT >= 28) i.longVersionCode else i.versionCode.toLong()
+            JSONObject().put("code", code).put("name", i.versionName ?: "?").toString()
+        } catch (e: Exception) { "" }
+
         /** Descarga la APK nueva de GitHub y abre el instalador de Android. */
         @JavascriptInterface
         fun instalarApk(url: String) {
-            if (!url.startsWith("https://github.com/svaronam/pi-monitor/")) return estadoApk("Enlace no válido", true)
+            // Solo APKs de tus repos de GitHub (Pi Monitor y las apps de tus bots, p. ej. Cartera)
+            if (!url.startsWith("https://github.com/svaronam/") || !url.contains("/releases/download/"))
+                return estadoApk("Enlace no válido", true)
             if (!packageManager.canRequestPackageInstalls()) {
                 estadoApk("Activa «Permitir de esta fuente» para Pi Monitor, vuelve y pulsa Instalar otra vez.", true)
                 runOnUiThread {
@@ -323,7 +334,8 @@ class MainActivity : AppCompatActivity() {
             red.execute {
                 try {
                     val dir = File(cacheDir, "apk").apply { mkdirs() }
-                    val f = File(dir, "PiMonitor.apk")
+                    val nombre = url.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "")
+                    val f = File(dir, if (nombre.endsWith(".apk")) nombre else "app.apk")
                     val con = URL(url).openConnection() as HttpURLConnection
                     con.instanceFollowRedirects = true
                     con.connectTimeout = 20_000; con.readTimeout = 60_000

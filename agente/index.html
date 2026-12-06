@@ -285,6 +285,18 @@ async function revisarApk(manual = false) {
     } else if (manual) showModal(`<h2>App</h2><p>Tienes la última versión (${esc(v.name)}).</p><div class="row2"><span></span><button class="btn pri" onclick="closeModal()">Vale</button></div>`);
   } catch (e) { if (manual) showModal(`<h2>App</h2><p class="r">${esc(e.message)}</p><div class="row2"><span></span><button class="btn" onclick="closeModal()">Cerrar</button></div>`) }
 }
+// Otras apps tuyas que Pi Monitor instala y actualiza (cada repo publica su APK en la release «apk»)
+const OTRAS_APPS = [
+  { nombre: 'Cartera', pkg: 'com.sergio.cartera', rel: 'https://api.github.com/repos/svaronam/carteraCMD/releases/tags/apk' },
+];
+async function buscarApkDe(rel) {
+  const r = await nativeFetch(rel, 'GET', { 'Accept': 'application/vnd.github+json' }, '', 20000);
+  if (r.status !== 200) throw new Error('GitHub ' + r.status);
+  const j = JSON.parse(r.text), code = +((j.body || '').match(/versionCode=(\d+)/) || [])[1] || 0;
+  const a = (j.assets || []).find(x => /\.apk$/.test(x.name));
+  return { code, url: a && a.browser_download_url, mb: a ? (a.size / 1048576).toFixed(1) : '?' };
+}
+function versionDe(pkg) { try { const t = NATIVE.versionDe ? NATIVE.versionDe(pkg) : ''; return t ? JSON.parse(t) : null } catch { return null } }
 function instalarApk(url) { showModal('<h2>Descargando la app…</h2><p id="apkest">Empezando…</p>'); NATIVE.instalarApk(url) }
 window.__apkEstado = (txt, fin) => {
   const el = document.getElementById('apkest');
@@ -292,7 +304,7 @@ window.__apkEstado = (txt, fin) => {
   if (fin) setTimeout(closeModal, 1500);
 };
 
-const UPD = { n: 0, t: 0, pis: {}, apk: null };   // estado de «Actualizaciones»
+const UPD = { n: 0, t: 0, pis: {}, apk: null, otras: [] };   // estado de «Actualizaciones»
 let pis = loadPis();
 if (NATIVE && pis.length) savePis();
 let settings = Object.assign({ telegram: { token: '', chat_id: '' }, alerts: { temp: 75, disk: 90, offline_after: 3, boot: true, shutdown: true }, heartbeat_url: '', resumen: { activo: true, hora: '22:00' } }, store.get('pimon.settings', {}));
@@ -1220,7 +1232,14 @@ async function comprobarTodo(forzar = false) {
   if (NATIVE && NATIVE.instalarApk) {
     try { const r = await buscarApk(), v = appVersion(); UPD.apk = { ...r, actual: v, nueva: r.code > v.code && !!r.url } } catch {}
   }
-  UPD.n = (UPD.apk?.nueva ? 1 : 0) + Object.values(UPD.pis).reduce((n, p) =>
+  UPD.otras = [];
+  if (NATIVE && NATIVE.instalarApk) {
+    UPD.otras = await Promise.all(OTRAS_APPS.map(async a => {
+      try { const r = await buscarApkDe(a.rel), v = versionDe(a.pkg); return { ...a, ...r, actual: v, nueva: !!r.url && (!v || r.code > v.code) } }
+      catch (e) { return { ...a, error: e.message } }
+    }));
+  }
+  UPD.n = (UPD.apk?.nueva ? 1 : 0) + UPD.otras.filter(a => a.nueva && a.actual).length + Object.values(UPD.pis).reduce((n, p) =>
     n + p.bots.filter(b => b.pendientes > 0).length + (p.ag?.pendientes > 0 ? 1 : 0), 0);
   if (route.v === 'inicio' && !$('#modal').classList.contains('on')) render();
   return UPD;
@@ -1235,6 +1254,11 @@ async function openUpdatesAll() {
     h += `<div style="font-weight:600;margin:10px 0 2px">App del móvil</div>` + (UPD.apk.nueva
       ? linea('Pi Monitor (APK)', `<a href="#" style="color:${NEW}" onclick="event.preventDefault();instalarApk('${jsq(UPD.apk.url)}')">nueva (${UPD.apk.mb} MB) · instalar</a>`, NEW)
       : linea('Pi Monitor (APK)', esc(UPD.apk.actual.name) + ' · al día', OK));
+    for (const a of UPD.otras) {
+      h += a.error ? linea(esc(a.nombre) + ' (APK)', 'sin datos de GitHub', MUT)
+        : a.nueva ? linea(esc(a.nombre) + ' (APK)', `<a href="#" style="color:${NEW}" onclick="event.preventDefault();instalarApk('${jsq(a.url)}')">${a.actual ? 'nueva' : 'no instalada'} (${a.mb} MB) · instalar</a>`, NEW)
+        : linea(esc(a.nombre) + ' (APK)', esc(a.actual?.name || '?') + ' · al día', OK);
+    }
   }
   for (const pi of pis) {
     const p = UPD.pis[pi.id] || { bots: [] };
@@ -1248,7 +1272,7 @@ async function openUpdatesAll() {
     err.forEach(b => h += linea(esc(b.label), 'error', 'var(--bad-txt, #F87171)'));
     if (aldia.length) h += linea(aldia.length <= 2 ? aldia.map(b => esc(b.label)).join(', ') : `${aldia.length} bots`, 'al día', OK);
   }
-  const nPi = UPD.n - (UPD.apk?.nueva ? 1 : 0);
+  const nPi = UPD.n - (UPD.apk?.nueva ? 1 : 0) - UPD.otras.filter(a => a.nueva && a.actual).length;
   showModal(`<h2>Actualizaciones</h2><p class="note" style="margin:0">Revisado en GitHub ahora mismo</p>${h}
     <div class="row2" style="margin-top:14px"><button class="btn" onclick="closeModal()">Cerrar</button>
     <button class="btn pri" onclick="${nPi ? 'doUpdateEverything()' : 'closeModal()'}">${nPi ? `Actualizar todo (${nPi})` : 'Todo al día'}</button></div>`);
