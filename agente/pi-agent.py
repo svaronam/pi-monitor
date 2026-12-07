@@ -34,7 +34,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.4"
+VERSION = "2.5"
 CONFIG_PATH = os.environ.get("PI_AGENT_CONFIG", "/etc/pi-agent/config.json")
 DATA_DIR = os.path.dirname(CONFIG_PATH)
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -1180,6 +1180,45 @@ def on_start():
             threading.Thread(target=notify_retry, args=(f"🟢 {HOST} se ha encendido",), daemon=True).start()
 
 
+def auto_enlazar():
+    """Añade a la lista los bots conocidos (enlazar_bots.CONOCIDOS) que se hayan instalado en esta Pi después
+    del agente, p. ej. ClipForge. Así no hace falta volver a ejecutar install.sh. Los que quites a mano desde
+    la app no se vuelven a añadir (quedan en "no_enlazar")."""
+    try:
+        import enlazar_bots
+    except Exception as e:
+        print("auto_enlazar:", e, flush=True)
+        return []
+    nuevos = []
+    with CFG_LOCK:
+        ya = {b["unit"] for b in CFG["bots"]}
+        quitados = set(CFG.get("no_enlazar") or [])
+        candidatos = [(u, n, c) for u, (n, c) in enlazar_bots.CONOCIDOS.items() if u not in ya and u not in quitados]
+    for unit, name, cat in candidatos:
+        if systemctl_show(unit, "LoadState").get("LoadState") != "loaded":
+            continue
+        with CFG_LOCK:
+            if any(b["unit"] == unit for b in CFG["bots"]):
+                continue
+            CFG["bots"].append({**BOT_DEFAULTS, "unit": unit, "name": name, "cat": cat if cat in CATS else "otros",
+                                "managed": False})
+        nuevos.append(name)
+    if nuevos:
+        save_config(CFG)
+        aviso("🔗", "Añadido a la lista: " + ", ".join(nuevos), 2, telegram=False, cat="sistema", tipo="control")
+    return nuevos
+
+
+def vigilar_bots_nuevos():
+    time.sleep(20)
+    while True:
+        try:
+            auto_enlazar()
+        except Exception as e:
+            print("auto_enlazar:", e, flush=True)
+        time.sleep(300)
+
+
 def guardar_todo():
     try:
         HIST.save()
@@ -1563,6 +1602,7 @@ class Handler(BaseHTTPRequestHandler):
         if any(b["unit"] == unit for b in CFG["bots"]):
             return self.send(400, {"error": "Ese servicio ya está en tus bots"})
         cat = data.get("cat") if data.get("cat") in CATS else "otros"
+        CFG["no_enlazar"] = [u for u in (CFG.get("no_enlazar") or []) if u != unit]
         CFG["bots"].append({**BOT_DEFAULTS, "unit": unit, "name": str(data.get("name") or unit)[:60],
                             "managed": False, "cat": cat})
         save_config(CFG)
@@ -1578,6 +1618,8 @@ class Handler(BaseHTTPRequestHandler):
             if code != 0:
                 return self.send(400, {"error": (err or out).strip() or "No se pudo borrar"})
         CFG["bots"] = [b for b in CFG["bots"] if b["unit"] != unit]
+        # quitado a mano: que auto_enlazar no lo vuelva a meter
+        CFG["no_enlazar"] = sorted(set(CFG.get("no_enlazar") or []) | {unit})
         save_config(CFG)
         return self.send(200, {"ok": True})
 
@@ -1725,6 +1767,7 @@ def main():
     HIST.start()
     DISCO.start()
     on_start()
+    threading.Thread(target=vigilar_bots_nuevos, daemon=True).start()
     print(f"pi-agent {VERSION} escuchando en {CFG['bind']}:{CFG['port']}", flush=True)
     srv.serve_forever()
 
