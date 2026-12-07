@@ -62,6 +62,8 @@ Cada vez que cambies algo y hagas push, se recompila sola.
 Pestaña **Bots** de cada Pi. Puedes:
 - Crear un bot a partir de tu script, para que esté siempre encendido, se ejecute a una hora o solo cuando lo arranques.
 - Arrancarlo, pararlo y ver sus logs.
+- Un bot que se reinicia a propósito al actualizarse puede avisar antes (`POST http://127.0.0.1:8790/api/reinicio-planeado`
+  con `{"bot": "nombre"}`): ese reinicio no cuenta para el límite diario (ClipForge ya lo hace).
 - Los bots conocidos (ClipForge, GasoRadar, HabitaRadar…) que instales en una Pi **después** del agente
   aparecen solos en la lista en unos minutos (lo revisa cada 5 min). Si quitas uno a mano, no vuelve a salir.
 

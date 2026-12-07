@@ -34,7 +34,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.5"
+VERSION = "2.6"
 CONFIG_PATH = os.environ.get("PI_AGENT_CONFIG", "/etc/pi-agent/config.json")
 DATA_DIR = os.path.dirname(CONFIG_PATH)
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -550,6 +550,7 @@ class Guardian:
         self.last_n = {}     # último NRestarts visto
         self.blocked = set() # parados por superar el límite
         self.hung = set()    # avisados como colgados (se limpia con el siguiente latido)
+        self.planned = {}    # reinicios anunciados por el propio bot (p. ej. al actualizarse): no cuentan
 
     def total(self, unit):
         with self.lock:
@@ -572,6 +573,12 @@ class Guardian:
     def latido(self, unit):
         with self.lock:
             self.hung.discard(unit)
+
+    def planear(self, unit):
+        """El bot avisa de que va a reiniciarse a propósito (se ha actualizado): ese reinicio no cuenta para el
+        límite diario. Antes, cada «Actualizar» de ClipForge sumaba uno y a la 4.ª lo paraba (7-dic)."""
+        with self.lock:
+            self.planned[unit] = self.planned.get(unit, 0) + 1, time.time()
 
     def roll(self):
         if today() == self.day:
@@ -627,6 +634,14 @@ class Guardian:
             prev = self.last_n.get(unit)
             if prev is not None:
                 delta = n - prev if n >= prev else n
+                cuantos, cuando = self.planned.get(unit, (0, 0))
+                if delta > 0 and cuantos and time.time() - cuando < 600:
+                    usados = min(delta, cuantos)
+                    delta -= usados
+                    if cuantos - usados:
+                        self.planned[unit] = (cuantos - usados, cuando)
+                    else:
+                        self.planned.pop(unit, None)
                 if delta > 0:
                     self.sysacc[unit] = self.sysacc.get(unit, 0) + delta
             self.last_n[unit] = n
@@ -1260,7 +1275,7 @@ ICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
 LOCAL_ADDRS = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 # rutas que los bots pueden usar desde la propia Pi sin token
 LOCAL_GET = ("/api/horario",)
-LOCAL_POST = ("/api/evento", "/api/latido")
+LOCAL_POST = ("/api/evento", "/api/latido", "/api/reinicio-planeado")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1422,7 +1437,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/bots/ajustes": self.p_bot_ajustes, "/api/bots/horario": self.p_bot_horario,
             "/api/bots/update": self.p_bot_update, "/api/bots/update-all": self.p_bot_update_all,
             "/api/agente/update": self.p_agente_update,
-            "/api/evento": self.p_evento, "/api/latido": self.p_latido,
+            "/api/evento": self.p_evento, "/api/latido": self.p_latido, "/api/reinicio-planeado": self.p_reinicio_planeado,
             "/api/limpiar-logs": self.p_limpiar_logs, "/api/disco/recalcular": self.p_disco_recalc,
         }.get(u.path)
         if not route:
@@ -1733,6 +1748,15 @@ class Handler(BaseHTTPRequestHandler):
         ev = EV.add(titulo, str(data.get("msg") or "")[:1000], prio, bot=name, cat=cat, tipo="bot",
                     alarma=data.get("alarma") is True)
         return self.send(200, {"ok": True, "id": ev["id"]})
+
+    def p_reinicio_planeado(self, data):
+        """{"bot": "clipforge"}: el bot se va a reiniciar a propósito (actualización); no cuenta como fallo."""
+        b = find_bot(data.get("bot") or data.get("unit"))
+        if not b:
+            return self.send(404, {"error": "Ese bot no está enlazado en pi-agent"})
+        GUARD.planear(b["unit"])
+        LAT.mark(b["unit"])
+        return self.send(200, {"ok": True})
 
     def p_latido(self, data):
         b = find_bot(data.get("bot") or data.get("unit"))
