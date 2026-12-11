@@ -34,7 +34,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.6"
+VERSION = "2.7"
 CONFIG_PATH = os.environ.get("PI_AGENT_CONFIG", "/etc/pi-agent/config.json")
 DATA_DIR = os.path.dirname(CONFIG_PATH)
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -219,6 +219,36 @@ def disk_percent():
     return du, round(100 * du.used / du.total, 1)
 
 
+DISK_FS = {"ext4", "ext3", "ext2", "xfs", "btrfs", "f2fs", "ntfs", "ntfs3", "fuseblk", "exfat", "vfat"}
+
+
+def extra_disks():
+    """Discos montados aparte del sistema (p. ej. un HDD USB en /mnt/datos). Ignora / y /boot*."""
+    out, vistos = [], set()
+    for line in (read("/proc/mounts", "") or "").splitlines():
+        p = line.split()
+        if len(p) < 3:
+            continue
+        dev, mnt, fs = p[0], p[1].replace("\\040", " "), p[2]
+        if mnt == "/" or mnt.startswith("/boot"):
+            vistos.add(dev)  # la SD: ya sale como "disk"
+            continue
+        if not dev.startswith("/dev/") or fs not in DISK_FS:
+            continue
+        if dev in vistos:
+            continue
+        vistos.add(dev)
+        try:
+            du = shutil.disk_usage(mnt)
+        except OSError:
+            continue
+        if not du.total:
+            continue
+        out.append({"mount": mnt, "dev": dev, "name": os.path.basename(mnt) or mnt, "fs": fs,
+                    "total": du.total, "used": du.used, "percent": round(100 * du.used / du.total, 1)})
+    return out
+
+
 THROTTLE_BITS = {
     0: "Bajo voltaje AHORA", 1: "Frecuencia limitada AHORA", 2: "Throttling AHORA",
     3: "Límite de temperatura AHORA", 16: "Bajo voltaje desde el arranque",
@@ -374,6 +404,7 @@ def status():
         "temp": temperature(),
         "memory": meminfo(),
         "disk": {"total": du.total, "used": du.used, "percent": dpct},
+        "disks": extra_disks(),
         "throttled": th,
         "ips": ip_addresses(),
         "failed_units": failed_units(),
@@ -1135,6 +1166,18 @@ class Monitor(threading.Thread):
 
         _, pct = disk_percent()
         self.edge("disk", pct >= a["disk"], "💾", f"SD casi llena: {pct:.0f}%", f"SD al {pct:.0f}%")
+
+        # discos extra (HDD USB…): casi llenos y desconectados
+        vistos = self.state.setdefault("discos_vistos", set())
+        ahora = {}
+        for d in extra_disks():
+            ahora[d["mount"]] = d
+            vistos.add(d["mount"])
+            self.edge("disk:" + d["mount"], d["percent"] >= a["disk"], "💾",
+                      f"Disco {d['name']} casi lleno: {d['percent']:.0f}%", f"Disco {d['name']} al {d['percent']:.0f}%")
+        for m in vistos:
+            self.edge("gone:" + m, m not in ahora, "🔌", f"El disco {os.path.basename(m) or m} se ha desconectado ({m})",
+                      f"El disco {os.path.basename(m) or m} vuelve a estar montado", 5)
 
         GUARD.roll()
         for b in list(CFG["bots"]):

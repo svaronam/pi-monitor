@@ -159,6 +159,9 @@ a.pill{display:inline-flex;align-items:center;gap:6px}
 .chart .stats b{color:var(--txt);font-weight:500}
 .axis{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);font-family:var(--mono)}
 .stack{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--bg)}
+.hdd{display:flex;flex-direction:column;gap:5px;font-family:var(--mono)}
+.hdd .kv{font-size:12px;color:var(--mut)}.hdd .kv b{color:var(--txt);font-weight:500;font-size:13px}
+.hdd .stack{height:6px;border-radius:3px}
 .leg{display:flex;flex-direction:column;gap:6px;font-size:13px}
 .leg div{display:flex;justify-content:space-between;gap:8px}
 .leg div span:first-child{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -346,6 +349,13 @@ const post = (pi, path, body, t) => api(pi, path, { method: 'POST', body: JSON.s
 function toast(msg, ms = 2500) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', ms) }
 const fmtB = b => { if (b == null) return '–'; const u = ['B','KB','MB','GB','TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++ } return b.toFixed(i > 2 ? 1 : 0).replace('.', ',') + ' ' + u[i] };
 const fmtGB = b => b == null ? '–' : Math.round(b / 1024 ** 3) + ' GB';
+// tamaños de disco grandes: 412 GB / 1,8 TB
+const fmtCap = b => b == null ? '–' : b >= 1000 * 1024 ** 3 ? (b / 1024 ** 4).toFixed(1).replace('.', ',') + ' TB' : Math.round(b / 1024 ** 3) + ' GB';
+function hddRow(d, lim) {
+  const w = d.percent >= Math.min(lim, 85);
+  return `<div class="hdd"><div class="kv"><span>💾 ${esc(d.name)}</span><span><b style="${w ? 'color:var(--warn-txt)' : ''}">${fmtCap(d.used)} / ${fmtCap(d.total)}</b> · ${Math.round(d.percent)} %</span></div>
+    <div class="stack"><span style="width:${Math.min(100, d.percent)}%;background:${w ? 'var(--warn)' : 'var(--blue-txt, #93C5FD)'}"></span></div></div>`;
+}
 const fmtUp = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min` };
 const agoS = s => s == null ? '' : s < 60 ? `hace ${Math.max(1, Math.round(s))} s` : s < 3600 ? `hace ${Math.round(s / 60)} min` : s < 86400 ? `hace ${Math.round(s / 3600)} h` : `hace ${Math.round(s / 86400)} d`;
 const pad = n => String(n).padStart(2, '0');
@@ -462,6 +472,7 @@ function health(c) {
   if (s.temp != null) { if (s.temp >= 80) add('bad', `Temperatura muy alta: ${s.temp} °C`); else if (s.temp >= 70) add('warn', `Temperatura alta: ${s.temp} °C`) }
   const dlim = s.alerts_disk || settings.alerts.disk || 90;
   if (s.disk.percent >= Math.max(dlim, 95)) add('bad', `SD casi llena (${Math.round(s.disk.percent)} %)`); else if (s.disk.percent >= Math.min(dlim, 85)) add('warn', `SD al ${Math.round(s.disk.percent)} %`);
+  for (const d of s.disks || []) { if (d.percent >= Math.max(dlim, 95)) add('bad', `Disco ${d.name} casi lleno (${Math.round(d.percent)} %)`); else if (d.percent >= Math.min(dlim, 85)) add('warn', `Disco ${d.name} al ${Math.round(d.percent)} %`) }
   if (s.memory.percent >= 92) add('warn', `RAM al ${Math.round(s.memory.percent)} %`);
   if (s.cpu.load[1] > s.cpu.count * 1.5) add('warn', `Carga alta (${s.cpu.load[1]})`);
   if (s.throttled.available) {
@@ -559,6 +570,7 @@ function piCard(pi) {
       <div><b class="${rw}">${Math.round(s.memory.percent)}%</b><span>RAM</span></div>
       <div><b class="${dw}">${Math.round(s.disk.percent)}%</b><span class="${dw}">${dw ? 'SD llena' : 'SD'}</span></div>
     </div>
+    ${(s.disks || []).map(d => hddRow(d, dlim)).join('')}
     ${(s.bots || []).length ? (() => {
       const pl = plegadas.has(pi.id), n = s.bots.length;
       const mal = s.bots.filter(b => ['bad', 'warn'].includes(botState(b).lvl)).length;
@@ -813,6 +825,7 @@ function renderPi() {
          + chart('RAM', '%', B, 3, 0, 100, 92, '#D8B4FE');
   }
   html += diskCard(pi.id, s);
+  for (const d of s.disks || []) html += `<section class="card sm" style="gap:8px">${hddRow(d, settings.alerts.disk || 90)}<span class="note mono">${esc(d.mount)} · ${esc(d.dev)} · ${esc(d.fs)}</span></section>`;
   html += `<h2 class="sec-t">Acciones rápidas</h2><div class="acts two">
     <button class="act" onclick="powerAction('${pi.id}','reboot')">${ICO.refresh}Reiniciar Pi</button>
     <button class="act bad" onclick="powerAction('${pi.id}','poweroff')">${ICO.power}Apagar Pi</button>
