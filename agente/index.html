@@ -49,6 +49,9 @@ main{flex:1;padding:4px 16px calc(96px + env(safe-area-inset-bottom));display:fl
 .card h2,.sec-t{margin:0;font-size:15px;font-weight:600}
 .sec-t{margin:0 4px}
 .sep{height:1px;background:var(--line)}
+.botstg{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:36px;background:none;border:0;border-top:1px solid var(--line);padding:10px 0 0;color:var(--mut);font:12px var(--mono);text-align:left}
+.botstg svg{transform:rotate(90deg);transition:transform .15s}
+.botstg.cerr svg{transform:rotate(-90deg)}
 .tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .tile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:2px}
 .tile b{font-size:22px;font-weight:700}.tile span{font-size:12px;color:var(--mut)}
@@ -394,6 +397,9 @@ const hist = {};    // historial para gráficas
 const disco = {};   // reparto de la SD
 const vers = {};    // versión de cada bot
 const busy = new Set();
+// Pi con los bots plegados en el inicio (solo en memoria: al abrir la app salen todas desplegadas)
+const plegadas = new Set();
+function togglePi(id) { plegadas.has(id) ? plegadas.delete(id) : plegadas.add(id); render() }
 
 async function refreshOne(pi) {
   try { cache[pi.id] = { status: await api(pi, '/api/status'), at: Date.now() } }
@@ -553,7 +559,13 @@ function piCard(pi) {
       <div><b class="${rw}">${Math.round(s.memory.percent)}%</b><span>RAM</span></div>
       <div><b class="${dw}">${Math.round(s.disk.percent)}%</b><span class="${dw}">${dw ? 'SD llena' : 'SD'}</span></div>
     </div>
-    ${(s.bots || []).length ? `<div class="sep"></div>${s.bots.map(b => botRow(pi, b)).join('')}` : `<p class="mut" style="margin:0">Sin bots enlazados en esta Pi.</p>`}
+    ${(s.bots || []).length ? (() => {
+      const pl = plegadas.has(pi.id), n = s.bots.length;
+      const mal = s.bots.filter(b => ['bad', 'warn'].includes(botState(b).lvl)).length;
+      return `<button class="botstg ${pl ? 'cerr' : ''}" onclick="togglePi('${pi.id}')" aria-expanded="${!pl}">
+        <span>${n} ${n === 1 ? 'bot' : 'bots'}${pl && mal ? ` · <span style="color:var(--warn-txt)">${mal} con aviso</span>` : ''}</span>${ICO.chev}</button>
+      ${pl ? '' : s.bots.map(b => botRow(pi, b)).join('')}`;
+    })() : `<p class="mut" style="margin:0">Sin bots enlazados en esta Pi.</p>`}
   </section>`;
 }
 function topIssue() {
