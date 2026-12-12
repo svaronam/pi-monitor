@@ -34,7 +34,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.7"
+VERSION = "2.8"
 CONFIG_PATH = os.environ.get("PI_AGENT_CONFIG", "/etc/pi-agent/config.json")
 DATA_DIR = os.path.dirname(CONFIG_PATH)
 APP_DIR = os.path.dirname(os.path.abspath(__file__))

@@ -199,6 +199,10 @@ label.chk small{font-size:12px;color:var(--mut)}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--card2);border:1px solid var(--line);padding:10px 14px;border-radius:12px;z-index:30;display:none;max-width:90vw;font-size:14px}
 .note{font-size:12px;color:var(--mut);line-height:1.4}
 svg{flex:none}
+.pigrid{display:flex;flex-direction:column;gap:14px}
+/* En el PC (pantalla ancha) las Raspberry van una al lado de otra, 3 por fila; el resto sigue en la columna estrecha */
+@media (min-width:1100px) and (hover:hover){.pigrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;
+  position:relative;left:50%;transform:translateX(-50%);width:min(1500px,calc(100vw - 48px))}}
 @media (max-width:360px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles b{font-size:19px}}
 .ib{position:relative}
 .appb{flex:none;background:none;border:0;padding:4px;margin-right:2px;cursor:pointer;display:grid;place-items:center;border-radius:12px}
@@ -610,7 +614,7 @@ function renderInicio() {
       <div class="tile"><b>${hoy}</b><span>eventos hoy</span></div>
     </div>
     ${iss ? `<button class="banner ${iss.lvl === 'bad' ? 'bad' : ''}" onclick="${iss.go}">${ICO.warn}<span class="bt"><b>${esc(iss.t)}</b><span>${esc(iss.d)}</span></span>${ICO.chev}</button>` : ''}
-    ${pis.map(piCard).join('')}
+    <div class="pigrid">${pis.map(piCard).join('')}</div>
     <button class="dashed" onclick="openForm()">+ Añadir Raspberry</button>`;
 }
 
