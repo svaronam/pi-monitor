@@ -200,9 +200,20 @@ label.chk small{font-size:12px;color:var(--mut)}
 .note{font-size:12px;color:var(--mut);line-height:1.4}
 svg{flex:none}
 .pigrid{display:flex;flex-direction:column;gap:14px}
-/* En el PC (pantalla ancha) las Raspberry van una al lado de otra, 3 por fila; el resto sigue en la columna estrecha */
-@media (min-width:1100px) and (hover:hover){.pigrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;
-  position:relative;left:50%;transform:translateX(-50%);width:min(1500px,calc(100vw - 48px))}}
+/* En el PC (pantalla ancha, 12-dic): el inicio usa todo el ancho y cada Raspberry es una franja: a la izquierda su
+   nombre y números, a la derecha sus bots en 3 columnas. En el móvil y la APK no cambia nada (.pil/.pib no pintan). */
+.pil,.pib{display:contents}
+@media (min-width:1100px) and (hover:hover){
+  body.vinicio .app{max-width:1400px}
+  body.vinicio main,body.vinicio .top{padding-left:28px;padding-right:28px}
+  .picard{flex-direction:row;align-items:flex-start;gap:28px;padding:18px 20px}
+  .picard .pil{display:flex;flex-direction:column;gap:12px;width:280px;flex:none}
+  .picard .pib{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;flex:1;min-width:0}
+  .picard .pib .botstg{grid-column:1/-1;border-top:0;padding-top:0;min-height:24px}
+  .picard .pib>p{grid-column:1/-1}
+  .picard .pib .botrow{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:2px 2px 2px 12px}
+  .picard .pib .botrow .in{max-width:40%}
+}
 @media (max-width:360px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles b{font-size:19px}}
 .ib{position:relative}
 .appb{flex:none;background:none;border:0;padding:4px;margin-right:2px;cursor:pointer;display:grid;place-items:center;border-radius:12px}
@@ -534,6 +545,7 @@ function goBack() {
 function render() {
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === route.v || (b.dataset.v === 'inicio' && ['pi', 'bot'].includes(route.v))));
   const keepFocus = document.activeElement?.id;
+  document.body.classList.toggle('vinicio', !['feed', 'resumen', 'pi', 'bot'].includes(route.v));
   ({ inicio: renderInicio, feed: renderFeed, resumen: renderResumen, pi: renderPi, bot: renderBot }[route.v] || renderInicio)();
   if (keepFocus && $('#' + keepFocus)) $('#' + keepFocus).focus();
 }
@@ -567,14 +579,14 @@ function piCard(pi) {
       <span class="up">${s ? 'up ' + fmtUp(s.uptime) : c?.error ? 'sin conexión' : '…'}${ICO.chev}</span></button>`;
   if (!s) return `<section class="card">${head}${c?.error ? `<p class="mut r" style="margin:0">${esc(c.error)}</p>` : '<p class="mut" style="margin:0">Conectando…</p>'}</section>`;
   const tw = s.temp >= 70 ? 'w' : '', dw = s.disk.percent >= Math.min(dlim, 85) ? 'w' : '', rw = s.memory.percent >= 92 ? 'w' : '';
-  return `<section class="card">${head}
+  return `<section class="card picard"><div class="pil">${head}
     <div class="metrics">
       <div><b class="${tw}">${s.temp != null ? Math.round(s.temp) + '°' : '–'}</b><span>temp</span></div>
       <div><b>${Math.round(s.cpu.percent)}%</b><span>CPU</span></div>
       <div><b class="${rw}">${Math.round(s.memory.percent)}%</b><span>RAM</span></div>
       <div><b class="${dw}">${Math.round(s.disk.percent)}%</b><span class="${dw}">${dw ? 'SD llena' : 'SD'}</span></div>
     </div>
-    ${(s.disks || []).map(d => hddRow(d, dlim)).join('')}
+    ${(s.disks || []).map(d => hddRow(d, dlim)).join('')}</div><div class="pib">
     ${(s.bots || []).length ? (() => {
       const pl = plegadas.has(pi.id), n = s.bots.length;
       const mal = s.bots.filter(b => ['bad', 'warn'].includes(botState(b).lvl)).length;
@@ -582,7 +594,7 @@ function piCard(pi) {
         <span>${n} ${n === 1 ? 'bot' : 'bots'}${pl && mal ? ` · <span style="color:var(--warn-txt)">${mal} con aviso</span>` : ''}</span>${ICO.chev}</button>
       ${pl ? '' : s.bots.map(b => botRow(pi, b)).join('')}`;
     })() : `<p class="mut" style="margin:0">Sin bots enlazados en esta Pi.</p>`}
-  </section>`;
+  </div></section>`;
 }
 function topIssue() {
   for (const { pi, b } of allBots()) { const s = botState(b); if (s.lvl === 'bad') return { lvl: 'bad', t: `${b.label}: ${s.pill.toLowerCase()}`, d: pi.name, go: `go('bot',{pi:'${pi.id}',unit:'${jsq(b.unit)}'})` } }
