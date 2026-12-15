@@ -749,7 +749,9 @@ function chart(title, unit, buckets, idx, lo, hi, warnAt, color, agg) {
   const X = i => ((i + 0.5) / n) * 100, Y = v => ((b - v) / (b - a)) * 100;
   // línea y área por tramos (los huecos sin datos cortan la línea)
   let line = '', area = '', seg = [];
-  const cierra = () => { if (!seg.length) return; line += 'M' + seg.map(([x, y]) => x.toFixed(2) + ',' + y.toFixed(2)).join('L');
+  const cierra = () => { if (!seg.length) return;
+    if (seg.length === 1) { const [x, y] = seg[0], hw = 50 / n; seg = [[Math.max(0, x - hw), y], [Math.min(100, x + hw), y]] }  // punto suelto: un trazo del ancho de su tramo
+    line += 'M' + seg.map(([x, y]) => x.toFixed(2) + ',' + y.toFixed(2)).join('L');
     area += `M${seg[0][0].toFixed(2)},100L` + seg.map(([x, y]) => x.toFixed(2) + ',' + y.toFixed(2)).join('L') + `L${seg[seg.length - 1][0].toFixed(2)},100Z`; seg = [] };
   vals.forEach((v, i) => { if (v == null) cierra(); else seg.push([X(i), Y(v)]) }); cierra();
   const id = 'lc' + title.replace(/\W/g, '') + Math.random().toString(36).slice(2, 7);
@@ -865,7 +867,7 @@ function renderPi() {
     html += chart('Temperatura', '°', B, 1, 30, 85, Math.min(70, settings.alerts.temp || 75), '#4ADE80', 'max')
          + chart('CPU', '%', B, 2, 0, 100, 85, '#93C5FD')
          + chart('RAM', '%', B, 3, 0, 100, 92, '#D8B4FE')
-         + (s.fan ? chart('Ventilador', ' rpm', B, 4, 0, 10000, null, '#67E8F9') : '');
+         + (s.fan ? chart('RPM del ventilador', ' rpm', B, 4, 0, 10000, null, '#67E8F9') : '');
   }
   if (s.fan) html += fanCard(pi.id, s.fan, s.temp);
   html += diskCard(pi.id, s);
