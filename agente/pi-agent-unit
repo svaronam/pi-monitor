@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 pi-agent-unit: crea, borra, habilita, deshabilita, activa y desactiva los servicios de bots
-de Pi Monitor, y limpia los logs antiguos del sistema.
+de Pi Monitor, limpia los logs antiguos del sistema y fija el nivel del ventilador de la Pi 5.
 Se ejecuta con sudo (ver /etc/sudoers.d/pi-agent). Los bots corren SIEMPRE como
 __RUN_USER__, nunca como root, y solo puede tocar unidades bot-*.
 """
@@ -175,6 +175,26 @@ def vacuum(days):
     print(f"Antes: {before}\nDespués: {after}")
 
 
+def fan(level):
+    """Fija el nivel del ventilador (0 = parado). El kernel lo vuelve a subir solo si la Pi se calienta."""
+    base = "/sys/class/thermal"
+    for cd in sorted(os.listdir(base)):
+        if not cd.startswith("cooling_device"):
+            continue
+        with open(f"{base}/{cd}/type") as f:
+            if "fan" not in f.read():
+                continue
+        with open(f"{base}/{cd}/max_state") as f:
+            mx = int(f.read().strip())
+        if level > mx:
+            fail(f"Nivel no válido (máximo {mx})")
+        with open(f"{base}/{cd}/cur_state", "w") as f:
+            f.write(str(level))
+        print("ok")
+        return
+    fail("Esta Pi no tiene ventilador controlable")
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) == 2 and a[0] in ("write", "remove") and NAME_RE.match(a[1]):
@@ -185,6 +205,8 @@ if __name__ == "__main__":
         onoff(a[0], a[1])
     elif len(a) == 2 and a[0] == "vacuum" and a[1].isdigit() and 1 <= int(a[1]) <= 90:
         vacuum(int(a[1]))
+    elif len(a) == 2 and a[0] == "fan" and a[1].isdigit() and int(a[1]) <= 10:
+        fan(int(a[1]))
     else:
         fail("uso: pi-agent-unit write|remove bot-nombre  |  enable|disable|on|off unidad.service"
-             "  |  vacuum DIAS")
+             "  |  vacuum DIAS  |  fan NIVEL")

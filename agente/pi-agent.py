@@ -18,6 +18,9 @@ Novedades 2.0:
 Novedades 3.0:
   - Métricas del ventilador (Active Cooler de la Pi 5): RPM, potencia y nivel, con gráfica.
   - Aviso si el ventilador debería girar y no gira, y aviso de límite térmico.
+
+Novedades 3.1:
+  - Botones del ventilador: apagarlo (solo si es seguro por temperatura) y probarlo 10 s.
 """
 import hmac
 import json
@@ -38,7 +41,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "3.0"
+VERSION = "3.1"
 CONFIG_PATH = os.environ.get("PI_AGENT_CONFIG", "/etc/pi-agent/config.json")
 DATA_DIR = os.path.dirname(CONFIG_PATH)
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -221,6 +224,34 @@ def temperature():
 FAN_FALLO = False   # lo pone el Monitor: el ventilador debería girar y no gira
 
 
+def fan_trips():
+    """Temperaturas (m°C) a las que el kernel sube el ventilador de nivel (trips 'active' de la zona térmica).
+    En la Pi 5: 50, 60, 67,5 y 75 °C."""
+    trips = []
+    z = "/sys/class/thermal/thermal_zone0"
+    for i in range(12):
+        tipo = read(f"{z}/trip_point_{i}_type")
+        if tipo is None:
+            break
+        if tipo == "active":
+            try:
+                trips.append(int(read(f"{z}/trip_point_{i}_temp")))
+            except (TypeError, ValueError):
+                pass
+    return sorted(trips) or [50000, 60000, 67500, 75000]
+
+
+def nivel_por_temp(t, margen=3):
+    """Nivel que pondría el kernel a esta temperatura, con margen de seguridad: a 47 °C ya cuenta como 50."""
+    if t is None:
+        return None
+    return sum(1 for tr in fan_trips() if t + margen >= tr / 1000)
+
+
+def fan_set(nivel):
+    return run(["sudo", "-n", HELPER, "fan", str(int(nivel))], timeout=10)
+
+
 def fan():
     """Ventilador de 4 hilos de la Pi 5 (Active Cooler): RPM reales (tacómetro), potencia PWM
     y nivel de refrigeración. None si la Pi no tiene (Pi 3/4 o ventilador de 2 hilos)."""
@@ -241,6 +272,8 @@ def fan():
     rpm, pwm = num(d + "/fan1_input"), num(d + "/pwm1")
     if rpm is None and pwm is None:
         return None
+    t = temperature()
+    auto = nivel_por_temp(t)
     # el nivel lo da el dispositivo de refrigeración cuyo tipo es el ventilador
     nivel, nivel_max = None, None
     for cd in sorted(os.listdir("/sys/class/thermal")) if os.path.isdir("/sys/class/thermal") else []:
@@ -248,7 +281,9 @@ def fan():
             nivel, nivel_max = num(f"/sys/class/thermal/{cd}/cur_state"), num(f"/sys/class/thermal/{cd}/max_state")
             break
     return {"rpm": rpm, "pwm": pwm, "pwm_pct": round(pwm * 100 / 255) if pwm is not None else None,
-            "nivel": nivel, "nivel_max": nivel_max, "fallo": FAN_FALLO}
+            "nivel": nivel, "nivel_max": nivel_max, "fallo": FAN_FALLO, "nivel_auto": auto,
+            "arranca_a": round(fan_trips()[0] / 1000, 1),
+            "seguro_apagar": auto == 0 and t is not None}
 
 
 def disk_percent():
@@ -1534,7 +1569,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/bots/update": self.p_bot_update, "/api/bots/update-all": self.p_bot_update_all,
             "/api/agente/update": self.p_agente_update,
             "/api/evento": self.p_evento, "/api/latido": self.p_latido, "/api/reinicio-planeado": self.p_reinicio_planeado,
-            "/api/limpiar-logs": self.p_limpiar_logs, "/api/disco/recalcular": self.p_disco_recalc,
+            "/api/limpiar-logs": self.p_limpiar_logs, "/api/ventilador": self.p_ventilador, "/api/disco/recalcular": self.p_disco_recalc,
         }.get(u.path)
         if not route:
             return self.send(404, {"error": "no existe"})
@@ -1872,6 +1907,32 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"error": (err or out).strip() or "No se pudieron limpiar los logs"})
         DISCO.wake.set()
         return self.send(200, {"ok": True, "output": (out + err).strip()})
+
+    def p_ventilador(self, data):
+        """apagar: solo si la temperatura está por debajo del primer escalón (con margen).
+        probar: a tope 10 s y luego vuelve al nivel que toca por temperatura."""
+        f = fan()
+        if not f:
+            return self.send(400, {"error": "Esta Pi no tiene ventilador controlable"})
+        accion = data.get("accion")
+        if accion == "apagar":
+            if not f["seguro_apagar"]:
+                t = temperature()
+                return self.send(400, {"error": f"No es seguro apagarlo: la Pi está a {t} °C "
+                                                f"(arranca a {f['arranca_a']:g} °C)"})
+            code, out, err = fan_set(0)
+        elif accion == "probar":
+            code, out, err = fan_set(f["nivel_max"] or 4)
+            if code == 0:
+                threading.Timer(10, lambda: fan_set(nivel_por_temp(temperature()) or 0)).start()
+        else:
+            return self.send(400, {"error": "acción no válida"})
+        if code != 0:
+            msg = (err or out).strip()
+            if "password" in msg or "contraseña" in msg or "uso:" in msg or "sudo" in msg:
+                msg = "Falta actualizar el ayudante: ejecuta una vez cd ~/pi-monitor/agente && sudo bash install.sh"
+            return self.send(400, {"error": msg or "No se pudo cambiar el ventilador"})
+        return self.send(200, {"ok": True})
 
     def p_disco_recalc(self, data):
         DISCO.wake.set()

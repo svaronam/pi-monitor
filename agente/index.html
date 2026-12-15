@@ -823,7 +823,7 @@ function diskCard(piId, s) {
 async function recalcDisco(piId) { try { await post(piById(piId), '/api/disco/recalcular', {}); toast('Recalculando… tardará unos minutos') } catch (e) { toast('Error: ' + e.message) } }
 
 // Active Cooler de la Pi 5: arranca a 50 °C (nivel 1) y sube por pasos hasta 75 °C (nivel 4)
-function fanCard(f, temp) {
+function fanCard(piId, f, temp) {
   const lvl = f.fallo ? 'bad' : 'ok';
   const estado = f.fallo ? '<span class="r">debería girar y no gira</span>'
     : f.rpm > 0 ? 'girando' : `parado${temp != null && temp < 50 ? ' (normal por debajo de 50 °C)' : ''}`;
@@ -831,7 +831,21 @@ function fanCard(f, temp) {
   return `<section class="card sm" style="gap:8px"><div class="kv"><h2>Ventilador</h2><span class="dot sm ${lvl}"></span></div>
     <div class="metrics"><div><b>${f.rpm != null ? f.rpm : '–'}</b><span>rpm</span></div><div><b>${f.pwm_pct != null ? f.pwm_pct + '%' : '–'}</b><span>potencia</span></div>
       <div><b>${n}</b><span>nivel</span></div><div><b>${temp != null ? Math.round(temp) + '°' : '–'}</b><span>temp</span></div></div>
-    <div class="kv"><span>Estado</span><span>${estado}</span></div></section>`;
+    <div class="kv"><span>Estado</span><span>${estado}</span></div>
+    <div class="acts two">${f.pwm > 0 || f.rpm > 0
+      ? `<button class="act" ${f.seguro_apagar ? '' : 'disabled'} onclick="fanAccion('${piId}','apagar')">${ICO.power}Apagar</button>`
+      : `<button class="act" disabled>${ICO.power}Ya está parado</button>`}
+      <button class="act" onclick="fanAccion('${piId}','probar')">${ICO.refresh}Probar 10 s</button></div>
+    ${(f.pwm > 0 || f.rpm > 0) && !f.seguro_apagar && temp != null ? `<span class="note">No se puede apagar: está a ${Math.round(temp)} °C y el ventilador hace falta a partir de ${f.arranca_a - 3} °C.</span>` : ''}</section>`;
+}
+async function fanAccion(piId, accion) {
+  const pi = piById(piId); if (!pi) return;
+  try {
+    await post(pi, '/api/ventilador', { accion });
+    toast(accion === 'apagar' ? 'Ventilador apagado. Si se calienta, vuelve a arrancar solo.' : 'Ventilador a tope 10 s…');
+  } catch (e) { toast('Error: ' + e.message, 5000) }
+  await refreshOne(pi); if (route.v === 'pi') render();
+  if (accion === 'probar') setTimeout(async () => { await refreshOne(pi); if (route.v === 'pi') render() }, 12000);
 }
 function renderPi() {
   const pi = piById(route.pi); if (!pi) return back();
@@ -853,7 +867,7 @@ function renderPi() {
          + chart('RAM', '%', B, 3, 0, 100, 92, '#D8B4FE')
          + (s.fan ? chart('Ventilador', ' rpm', B, 4, 0, 10000, null, '#67E8F9') : '');
   }
-  if (s.fan) html += fanCard(s.fan, s.temp);
+  if (s.fan) html += fanCard(pi.id, s.fan, s.temp);
   html += diskCard(pi.id, s);
   for (const d of s.disks || []) html += `<section class="card sm" style="gap:8px">${hddRow(d, settings.alerts.disk || 90)}<span class="note mono">${esc(d.mount)} · ${esc(d.dev)} · ${esc(d.fs)}</span></section>`;
   html += `<h2 class="sec-t">Acciones rápidas</h2><div class="acts two">
