@@ -488,6 +488,7 @@ function health(c) {
   const dlim = s.alerts_disk || settings.alerts.disk || 90;
   if (s.disk.percent >= Math.max(dlim, 95)) add('bad', `SD casi llena (${Math.round(s.disk.percent)} %)`); else if (s.disk.percent >= Math.min(dlim, 85)) add('warn', `SD al ${Math.round(s.disk.percent)} %`);
   for (const d of s.disks || []) { if (d.percent >= Math.max(dlim, 95)) add('bad', `Disco ${d.name} casi lleno (${Math.round(d.percent)} %)`); else if (d.percent >= Math.min(dlim, 85)) add('warn', `Disco ${d.name} al ${Math.round(d.percent)} %`) }
+  if (s.fan?.fallo) add('bad', 'El ventilador debería girar y no gira');
   if (s.memory.percent >= 92) add('warn', `RAM al ${Math.round(s.memory.percent)} %`);
   if (s.cpu.load[1] > s.cpu.count * 1.5) add('warn', `Carga alta (${s.cpu.load[1]})`);
   if (s.throttled.available) {
@@ -737,7 +738,7 @@ function chart(title, unit, buckets, idx, lo, hi, warnAt, color, agg) {
   const t1 = Date.now() / 1000, t0 = t1 - span, w = span / n;
   const now = real[real.length - 1], mx = Math.max(...real), mn = Math.min(...real), avg = real.reduce((a, c) => a + c, 0) / real.length;
   // escala: ajustada a los datos, con un margen mínimo para que el ruido no parezca un pico
-  const minSpan = unit === '°' ? 6 : 8;
+  const minSpan = unit === '°' ? 6 : unit === ' rpm' ? 1000 : 8;
   let a = mn, b = mx;
   if (b - a < minSpan) { const c = (a + b) / 2; a = c - minSpan / 2; b = c + minSpan / 2 }
   if (warnAt != null && warnAt > b && warnAt - b <= (b - a) * 0.6) b = warnAt;  // aviso cercano: que se vea
@@ -821,6 +822,17 @@ function diskCard(piId, s) {
 }
 async function recalcDisco(piId) { try { await post(piById(piId), '/api/disco/recalcular', {}); toast('Recalculando… tardará unos minutos') } catch (e) { toast('Error: ' + e.message) } }
 
+// Active Cooler de la Pi 5: arranca a 50 °C (nivel 1) y sube por pasos hasta 75 °C (nivel 4)
+function fanCard(f, temp) {
+  const lvl = f.fallo ? 'bad' : 'ok';
+  const estado = f.fallo ? '<span class="r">debería girar y no gira</span>'
+    : f.rpm > 0 ? 'girando' : `parado${temp != null && temp < 50 ? ' (normal por debajo de 50 °C)' : ''}`;
+  const n = f.nivel != null && f.nivel_max ? `${f.nivel}/${f.nivel_max}` : '–';
+  return `<section class="card sm" style="gap:8px"><div class="kv"><h2>Ventilador</h2><span class="dot sm ${lvl}"></span></div>
+    <div class="metrics"><div><b>${f.rpm != null ? f.rpm : '–'}</b><span>rpm</span></div><div><b>${f.pwm_pct != null ? f.pwm_pct + '%' : '–'}</b><span>potencia</span></div>
+      <div><b>${n}</b><span>nivel</span></div><div><b>${temp != null ? Math.round(temp) + '°' : '–'}</b><span>temp</span></div></div>
+    <div class="kv"><span>Estado</span><span>${estado}</span></div></section>`;
+}
 function renderPi() {
   const pi = piById(route.pi); if (!pi) return back();
   const c = cache[pi.id], h = health(c), s = c?.status, rango = route.rango || '24h';
@@ -838,8 +850,10 @@ function renderPi() {
     const B = bucket(H.data.puntos, { '24h': 96, '7d': 84, '30d': 90 }[rango], rango);  // 15 min · 2 h · 8 h
     html += chart('Temperatura', '°', B, 1, 30, 85, Math.min(70, settings.alerts.temp || 75), '#4ADE80', 'max')
          + chart('CPU', '%', B, 2, 0, 100, 85, '#93C5FD')
-         + chart('RAM', '%', B, 3, 0, 100, 92, '#D8B4FE');
+         + chart('RAM', '%', B, 3, 0, 100, 92, '#D8B4FE')
+         + (s.fan ? chart('Ventilador', ' rpm', B, 4, 0, 10000, null, '#67E8F9') : '');
   }
+  if (s.fan) html += fanCard(s.fan, s.temp);
   html += diskCard(pi.id, s);
   for (const d of s.disks || []) html += `<section class="card sm" style="gap:8px">${hddRow(d, settings.alerts.disk || 90)}<span class="note mono">${esc(d.mount)} · ${esc(d.dev)} · ${esc(d.fs)}</span></section>`;
   html += `<h2 class="sec-t">Acciones rápidas</h2><div class="acts two">

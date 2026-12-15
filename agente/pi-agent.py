@@ -14,6 +14,10 @@ Novedades 2.0:
   - Versión de cada bot y actualización con git pull.
   - Horario de cada bot guardado en el agente (lo leerá pihub.py).
   - Resumen diario.
+
+Novedades 3.0:
+  - Métricas del ventilador (Active Cooler de la Pi 5): RPM, potencia y nivel, con gráfica.
+  - Aviso si el ventilador debería girar y no gira, y aviso de límite térmico.
 """
 import hmac
 import json
@@ -34,7 +38,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.9"
+VERSION = "3.0"
 CONFIG_PATH = os.environ.get("PI_AGENT_CONFIG", "/etc/pi-agent/config.json")
 DATA_DIR = os.path.dirname(CONFIG_PATH)
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -212,6 +216,39 @@ def temperature():
         return round(int(t) / 1000, 1)
     except (TypeError, ValueError):
         return None
+
+
+FAN_FALLO = False   # lo pone el Monitor: el ventilador debería girar y no gira
+
+
+def fan():
+    """Ventilador de 4 hilos de la Pi 5 (Active Cooler): RPM reales (tacómetro), potencia PWM
+    y nivel de refrigeración. None si la Pi no tiene (Pi 3/4 o ventilador de 2 hilos)."""
+    base = "/sys/devices/platform/cooling_fan/hwmon"
+    try:
+        hw = sorted(d for d in os.listdir(base) if d.startswith("hwmon"))
+    except OSError:
+        return None
+    if not hw:
+        return None
+    d = os.path.join(base, hw[0])
+
+    def num(path):
+        try:
+            return int(read(path))
+        except (TypeError, ValueError):
+            return None
+    rpm, pwm = num(d + "/fan1_input"), num(d + "/pwm1")
+    if rpm is None and pwm is None:
+        return None
+    # el nivel lo da el dispositivo de refrigeración cuyo tipo es el ventilador
+    nivel, nivel_max = None, None
+    for cd in sorted(os.listdir("/sys/class/thermal")) if os.path.isdir("/sys/class/thermal") else []:
+        if cd.startswith("cooling_device") and "fan" in (read(f"/sys/class/thermal/{cd}/type", "") or ""):
+            nivel, nivel_max = num(f"/sys/class/thermal/{cd}/cur_state"), num(f"/sys/class/thermal/{cd}/max_state")
+            break
+    return {"rpm": rpm, "pwm": pwm, "pwm_pct": round(pwm * 100 / 255) if pwm is not None else None,
+            "nivel": nivel, "nivel_max": nivel_max, "fallo": FAN_FALLO}
 
 
 def disk_percent():
@@ -402,6 +439,7 @@ def status():
         "cpu": {"percent": cpu_percent(), "count": os.cpu_count() or 1,
                 "load": [float(x) for x in load]},
         "temp": temperature(),
+        "fan": fan(),
         "memory": meminfo(),
         "disk": {"total": du.total, "used": du.used, "percent": dpct},
         "disks": extra_disks(),
@@ -710,17 +748,20 @@ HIST_MAX = 30 * 24 * 3600 // HIST_STEP   # 30 días de muestras (~300 KB en la S
 
 
 class Historial(threading.Thread):
-    """Guarda temperatura, CPU y RAM cada 5 minutos durante 30 días. Escribe a la SD cada 30 min."""
+    """Guarda temperatura, CPU, RAM y RPM del ventilador cada 5 minutos durante 30 días. Escribe a la SD cada 30 min."""
 
     def __init__(self):
         super().__init__(daemon=True)
         self.lock = threading.Lock()
         d = load_json(HIST_PATH, [])
-        self.points = [p for p in d if isinstance(p, list) and len(p) == 4][-HIST_MAX:] if isinstance(d, list) else []
+        # [ts, temp, cpu, ram, rpm]; las muestras antiguas (sin rpm) se completan con None
+        self.points = [(p + [None])[:5] for p in d if isinstance(p, list) and len(p) in (4, 5)][-HIST_MAX:] \
+            if isinstance(d, list) else []
         self.unsaved = 0
 
     def sample(self):
-        p = [int(time.time()), temperature(), cpu_percent(1.0), meminfo()["percent"]]
+        f = fan()
+        p = [int(time.time()), temperature(), cpu_percent(1.0), meminfo()["percent"], f["rpm"] if f else None]
         with self.lock:
             self.points.append(p)
             self.points = self.points[-HIST_MAX:]
@@ -757,7 +798,7 @@ class Historial(threading.Thread):
         def mean(i, fn=lambda x: sum(x) / len(x)):
             vals = [p[i] for p in acc if p[i] is not None]
             return round(fn(vals), 1) if vals else None
-        return [ts, mean(1, max), mean(2), mean(3)]  # temperatura: la máxima del tramo
+        return [ts, mean(1, max), mean(2), mean(3), mean(4)]  # temperatura: la máxima del tramo
 
     def dia(self, fecha):
         t0, t1 = day_bounds(fecha)
@@ -1163,6 +1204,18 @@ class Monitor(threading.Thread):
         if th.get("available"):
             self.edge("uv", bool(th["value"] & 1), "⚡", "Bajo voltaje. Revisa la fuente de alimentación.",
                       "La alimentación vuelve a estar bien", 5)
+            self.edge("termico", bool(th["value"] & 8), "🔥", "Límite térmico: la Pi está bajando la frecuencia por calor",
+                      "La Pi ya no limita la frecuencia por calor", 4)
+
+        # ventilador: con potencia y 0 RPM durante 3 revisiones seguidas (90 s) → atascado o desconectado
+        global FAN_FALLO
+        f = fan()
+        if f and f["pwm"] is not None and f["rpm"] is not None:
+            n = self.fails.get("fan", 0) + 1 if (f["pwm"] > 0 and f["rpm"] == 0) else 0
+            self.fails["fan"] = n
+            FAN_FALLO = n >= 3
+            self.edge("fan", FAN_FALLO, "🌀", "El ventilador debería girar y no gira. ¿Atascado o desconectado?",
+                      "El ventilador vuelve a girar", 5)
 
         _, pct = disk_percent()
         self.edge("disk", pct >= a["disk"], "💾", f"SD casi llena: {pct:.0f}%", f"SD al {pct:.0f}%")
