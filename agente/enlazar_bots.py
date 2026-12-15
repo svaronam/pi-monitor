@@ -28,6 +28,7 @@ CONOCIDOS = {
     "pararadar.service": ("paroradar", "otros"),  # el servicio conserva el nombre antiguo
     "clipforge.service": ("clipforge", "otros"),
     "paroradar.service": ("paroradar", "otros"),
+    "picine.service": ("picine", "otros"),
 }
 BOT_DEFAULTS = {"managed": False, "autorestart": True, "max_restarts": 3, "hang_after": 15}
 
