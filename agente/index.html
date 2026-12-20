@@ -368,7 +368,8 @@ const fmtGB = b => b == null ? '–' : Math.round(b / 1024 ** 3) + ' GB';
 const fmtCap = b => b == null ? '–' : b >= 1000 * 1024 ** 3 ? (b / 1024 ** 4).toFixed(1).replace('.', ',') + ' TB' : Math.round(b / 1024 ** 3) + ' GB';
 function hddRow(d, lim) {
   const w = d.percent >= Math.min(lim, 85);
-  return `<div class="hdd"><div class="kv"><span>💾 ${esc(d.name)}</span><span><b style="${w ? 'color:var(--warn-txt)' : ''}">${fmtCap(d.used)} / ${fmtCap(d.total)}</b> · ${Math.round(d.percent)} %</span></div>
+  const z = d.sueno && d.sueno.estado ? (d.sueno.estado === 'dormido' ? ' <span class="mut">· 💤 dormido</span>' : ' <span class="mut">· girando</span>') : '';
+  return `<div class="hdd"><div class="kv"><span>💾 ${esc(d.name)}${z}</span><span><b style="${w ? 'color:var(--warn-txt)' : ''}">${fmtCap(d.used)} / ${fmtCap(d.total)}</b> · ${Math.round(d.percent)} %</span></div>
     <div class="stack"><span style="width:${Math.min(100, d.percent)}%;background:${w ? 'var(--warn)' : 'var(--blue-txt, #93C5FD)'}"></span></div></div>`;
 }
 const fmtUp = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min` };
@@ -840,6 +841,29 @@ function fanCard(piId, f, temp) {
       <button class="act" onclick="fanAccion('${piId}','probar')">${ICO.refresh}Probar 10 s</button></div>
     ${(f.pwm > 0 || f.rpm > 0) && !f.seguro_apagar && temp != null ? `<span class="note">No se puede apagar: está a ${Math.round(temp)} °C y el ventilador hace falta a partir de ${f.arranca_a - 3} °C.</span>` : ''}</section>`;
 }
+// Dormir el disco duro: deja de girar y se despierta solo (unos segundos) cuando algo lo usa.
+function suenoCtl(piId, d) {
+  const z = d.sueno, dorm = z.estado === 'dormido', m = z.dormir_min || 0;
+  const quieto = z.quieto_s != null && !dorm ? ` · sin uso ${z.quieto_s < 60 ? 'hace menos de 1 min' : fmtUp(z.quieto_s)}` : '';
+  const opts = [[0, 'Nunca'], [10, '10 min'], [20, '20 min'], [30, '30 min'], [60, '1 hora'], [120, '2 horas']];
+  return `<div class="kv"><span>Estado</span><span>${dorm ? '💤 dormido' + (z.dormido_desde ? ' desde ' + hhmm(z.dormido_desde) : '') : 'girando' + quieto}</span></div>
+    <div class="kv"><label for="dz-${esc(d.disco)}">Dormir solo tras</label>
+      <select id="dz-${esc(d.disco)}" style="width:auto" onchange="suenoMin('${piId}','${jsq(d.mount)}',this.value)">${opts.map(([v, t]) => `<option value="${v}" ${v === m ? 'selected' : ''}>${t} sin uso</option>`).join('')}${opts.some(o => o[0] === m) ? '' : `<option value="${m}" selected>${m} min sin uso</option>`}</select></div>
+    <button class="act" ${dorm ? 'disabled' : ''} onclick="suenoYa('${piId}','${jsq(d.mount)}')">💤 ${dorm ? 'Ya está dormido' : 'Dormir ahora'}</button>
+    <span class="note">Dormido no gira ni hace ruido, y se despierta solo en unos segundos cuando algo lo usa (Samba, copias, películas…).</span>`;
+}
+async function suenoYa(piId, mount) {
+  const pi = piById(piId); if (!pi) return;
+  try { await post(pi, '/api/disco/sueno', { mount, accion: 'dormir' }); toast('Disco dormido. Se despertará solo cuando algo lo use.') }
+  catch (e) { toast('Error: ' + e.message, 6000) }
+  await refreshOne(pi); if (route.v === 'pi') render();
+}
+async function suenoMin(piId, mount, v) {
+  const pi = piById(piId); if (!pi) return;
+  try { await post(pi, '/api/disco/sueno', { mount, dormir_min: +v }); toast(+v ? `Se dormirá solo tras ${v >= 60 ? v / 60 + ' h' : v + ' min'} sin uso.` : 'Ya no se dormirá solo.') }
+  catch (e) { toast('Error: ' + e.message, 6000) }
+  await refreshOne(pi); if (route.v === 'pi') render();
+}
 async function fanAccion(piId, accion) {
   const pi = piById(piId); if (!pi) return;
   try {
@@ -871,7 +895,7 @@ function renderPi() {
   }
   if (s.fan) html += fanCard(pi.id, s.fan, s.temp);
   html += diskCard(pi.id, s);
-  for (const d of s.disks || []) html += `<section class="card sm" style="gap:8px">${hddRow(d, settings.alerts.disk || 90)}<span class="note mono">${esc(d.mount)} · ${esc(d.dev)} · ${esc(d.fs)}</span></section>`;
+  for (const d of s.disks || []) html += `<section class="card sm" style="gap:8px">${hddRow(d, settings.alerts.disk || 90)}<span class="note mono">${esc(d.mount)} · ${esc(d.dev)} · ${esc(d.fs)}</span>${d.sueno ? suenoCtl(pi.id, d) : ''}</section>`;
   html += `<h2 class="sec-t">Acciones rápidas</h2><div class="acts two">
     <button class="act" onclick="powerAction('${pi.id}','reboot')">${ICO.refresh}Reiniciar Pi</button>
     <button class="act bad" onclick="powerAction('${pi.id}','poweroff')">${ICO.power}Apagar Pi</button>

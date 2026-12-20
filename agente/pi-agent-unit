@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 pi-agent-unit: crea, borra, habilita, deshabilita, activa y desactiva los servicios de bots
-de Pi Monitor, limpia los logs antiguos del sistema y fija el nivel del ventilador de la Pi 5.
+de Pi Monitor, limpia los logs antiguos del sistema, fija el nivel del ventilador de la Pi 5
+y duerme o consulta los discos duros USB (hdparm).
 Se ejecuta con sudo (ver /etc/sudoers.d/pi-agent). Los bots corren SIEMPRE como
 __RUN_USER__, nunca como root, y solo puede tocar unidades bot-*.
 """
@@ -195,6 +196,23 @@ def fan(level):
     fail("Esta Pi no tiene ventilador controlable")
 
 
+DISCO_RE = re.compile(r"^sd[a-z]{1,2}$")
+
+
+def disco(accion, nombre):
+    """Dormir (deja de girar; se despierta solo al usarlo) o consultar un disco /dev/sdX."""
+    hdparm = next((p for p in ("/usr/sbin/hdparm", "/sbin/hdparm") if os.path.exists(p)), None)
+    if not hdparm:
+        fail("Falta hdparm: sudo apt install hdparm")
+    dev = f"/dev/{nombre}"
+    if not os.path.exists(dev):
+        fail(f"No existe {dev}")
+    r = subprocess.run([hdparm, "-y" if accion == "disco-dormir" else "-C", dev], capture_output=True, text=True)
+    if r.returncode != 0:
+        fail((r.stderr or r.stdout).strip() or "hdparm falló")
+    print(r.stdout.strip())
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) == 2 and a[0] in ("write", "remove") and NAME_RE.match(a[1]):
@@ -207,6 +225,8 @@ if __name__ == "__main__":
         vacuum(int(a[1]))
     elif len(a) == 2 and a[0] == "fan" and a[1].isdigit() and int(a[1]) <= 10:
         fan(int(a[1]))
+    elif len(a) == 2 and a[0] in ("disco-dormir", "disco-estado") and DISCO_RE.match(a[1]):
+        disco(a[0], a[1])
     else:
         fail("uso: pi-agent-unit write|remove bot-nombre  |  enable|disable|on|off unidad.service"
-             "  |  vacuum DIAS  |  fan NIVEL")
+             "  |  vacuum DIAS  |  fan NIVEL  |  disco-dormir|disco-estado sdX")

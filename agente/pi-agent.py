@@ -21,6 +21,10 @@ Novedades 3.0:
 
 Novedades 3.1:
   - Botones del ventilador: apagarlo (solo si es seguro por temperatura) y probarlo 10 s.
+
+Novedades 3.2:
+  - Discos duros USB: ver si giran o están dormidos, dormirlos ya y dormirlos solos tras X minutos
+    sin uso (se despiertan solos al usarlos). Necesita volver a ejecutar install.sh (ayudante + hdparm).
 """
 import hmac
 import json
@@ -41,7 +45,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "3.1"
+VERSION = "3.2"
 CONFIG_PATH = os.environ.get("PI_AGENT_CONFIG", "/etc/pi-agent/config.json")
 DATA_DIR = os.path.dirname(CONFIG_PATH)
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -63,6 +67,7 @@ DEFAULTS = {
     "alerts": {"temp": 75, "disk": 90, "offline_after": 3, "boot": True, "shutdown": True},
     "heartbeat_url": "",
     "resumen": {"activo": True, "hora": "22:00"},
+    "discos": {},   # por punto de montaje: {"dormir_min": 20} (0 = no dormirlo nunca)
 }
 BOT_DEFAULTS = {"cat": "otros", "autorestart": True, "max_restarts": 3, "hang_after": 15}
 
@@ -316,9 +321,17 @@ def extra_disks():
             continue
         if not du.total:
             continue
+        entero = disco_entero(dev)
         out.append({"mount": mnt, "dev": dev, "name": os.path.basename(mnt) or mnt, "fs": fs,
-                    "total": du.total, "used": du.used, "percent": round(100 * du.used / du.total, 1)})
+                    "total": du.total, "used": du.used, "percent": round(100 * du.used / du.total, 1),
+                    "disco": entero, "sueno": SUENO.info(mnt, entero) if entero else None})
     return out
+
+
+def disco_entero(dev):
+    """/dev/sda3 → sda (solo discos USB/SATA: la SD y los NVMe no se duermen)."""
+    m = re.match(r"^/dev/(sd[a-z]{1,2})\d*$", dev)
+    return m.group(1) if m else None
 
 
 THROTTLE_BITS = {
@@ -909,6 +922,100 @@ class Disco(threading.Thread):
 
 
 DISCO = Disco()
+
+
+# ---------------------------------------------------------------- dormir discos duros
+class Sueno(threading.Thread):
+    """Duerme los discos duros USB (deja de girar el motor; se despiertan solos al usarlos) tras
+    X minutos sin leer ni escribir. La actividad se mira en /proc/diskstats, que no necesita root
+    ni despierta el disco; la orden de dormir y la consulta real van por el ayudante (hdparm)."""
+
+    CADA = 30
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.lock = threading.Lock()
+        self.d = {}   # disco → {"cuenta": (lecturas, escrituras), "desde": ts sin cambios, "estado": str, "ts_dormido": ts}
+
+    @staticmethod
+    def contadores():
+        out = {}
+        for line in (read("/proc/diskstats", "") or "").splitlines():
+            p = line.split()
+            if len(p) >= 8:
+                out[p[2]] = (p[3], p[7])   # lecturas y escrituras completadas
+        return out
+
+    def info(self, mount, disco):
+        with self.lock:
+            e = self.d.get(disco) or {}
+            return {"estado": e.get("estado"), "dormir_min": dormir_min(mount),
+                    "quieto_s": int(time.time() - e["desde"]) if e.get("desde") else None,
+                    "dormido_desde": e.get("ts_dormido")}
+
+    def consultar(self, disco):
+        code, out, _ = run(["sudo", "-n", HELPER, "disco-estado", disco], timeout=15)
+        if code != 0:
+            return None
+        return "dormido" if "standby" in out or "sleeping" in out else "activo"
+
+    def dormir(self, disco):
+        code, out, err = run(["sudo", "-n", HELPER, "disco-dormir", disco], timeout=30)
+        if code == 0:
+            time.sleep(2)   # la orden puede contar como actividad: se toma la cuenta DESPUÉS
+            with self.lock:
+                e = self.d.setdefault(disco, {})
+                e.update(estado="dormido", ts_dormido=int(time.time()),
+                         cuenta=self.contadores().get(disco), desde=time.time())
+        return code, out, err
+
+    def paso(self):
+        cont = self.contadores()
+        ahora = time.time()
+        for d in extra_disks():
+            disco = d.get("disco")
+            if not disco or disco not in cont:
+                continue
+            with self.lock:
+                e = self.d.setdefault(disco, {})
+                nuevo = e.get("cuenta") is None
+                if e.get("cuenta") != cont[disco]:
+                    if not nuevo and e.get("estado") == "dormido":
+                        e["estado"] = "activo"          # alguien lo ha usado: se ha despertado solo
+                        e.pop("ts_dormido", None)
+                    e["cuenta"], e["desde"] = cont[disco], ahora
+                estado, quieto = e.get("estado"), ahora - e["desde"]
+            if estado is None:
+                est = self.consultar(disco)   # al arrancar el agente: estado real, una vez
+                with self.lock:
+                    e["estado"] = est or "activo"
+                    if est == "dormido":
+                        e["ts_dormido"] = int(ahora)
+                estado = e["estado"]
+            mins = dormir_min(d["mount"])
+            if mins and estado != "dormido" and quieto >= mins * 60:
+                code, _, err = self.dormir(disco)
+                if code != 0:
+                    print("dormir", disco, err.strip()[:200], flush=True)
+
+    def run(self):
+        time.sleep(20)
+        while True:
+            try:
+                self.paso()
+            except Exception as ex:
+                print("sueño discos:", ex, flush=True)
+            time.sleep(self.CADA)
+
+
+def dormir_min(mount):
+    try:
+        return max(0, int((CFG.get("discos") or {}).get(mount, {}).get("dormir_min", 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
+SUENO = Sueno()
 
 
 # ---------------------------------------------------------------- tailscale, git
@@ -1569,7 +1676,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/bots/update": self.p_bot_update, "/api/bots/update-all": self.p_bot_update_all,
             "/api/agente/update": self.p_agente_update,
             "/api/evento": self.p_evento, "/api/latido": self.p_latido, "/api/reinicio-planeado": self.p_reinicio_planeado,
-            "/api/limpiar-logs": self.p_limpiar_logs, "/api/ventilador": self.p_ventilador, "/api/disco/recalcular": self.p_disco_recalc,
+            "/api/limpiar-logs": self.p_limpiar_logs, "/api/ventilador": self.p_ventilador, "/api/disco/recalcular": self.p_disco_recalc, "/api/disco/sueno": self.p_disco_sueno,
         }.get(u.path)
         if not route:
             return self.send(404, {"error": "no existe"})
@@ -1938,6 +2045,32 @@ class Handler(BaseHTTPRequestHandler):
         DISCO.wake.set()
         return self.send(200, {"ok": True})
 
+    def p_disco_sueno(self, data):
+        """{"mount", "accion": "dormir"} duerme ya el disco; {"mount", "dormir_min": N} fija tras cuántos
+        minutos sin uso se duerme solo (0 = nunca)."""
+        d = next((x for x in extra_disks() if x["mount"] == data.get("mount")), None)
+        if not d or not d.get("disco"):
+            return self.send(400, {"error": "Ese disco no se puede dormir (no es un disco USB montado)"})
+        if data.get("accion") == "dormir":
+            code, out, err = SUENO.dormir(d["disco"])
+            if code != 0:
+                msg = (err or out).strip()
+                if "password" in msg or "contraseña" in msg or "uso:" in msg or "sudo" in msg:
+                    msg = "Falta actualizar el ayudante: ejecuta una vez cd ~/pi-monitor/agente && sudo bash install.sh"
+                return self.send(400, {"error": msg or "No se pudo dormir el disco"})
+            return self.send(200, {"ok": True})
+        if "dormir_min" in data:
+            try:
+                mins = int(data["dormir_min"])
+            except (TypeError, ValueError):
+                return self.send(400, {"error": "minutos no válidos"})
+            if not 0 <= mins <= 600:
+                return self.send(400, {"error": "entre 0 y 600 minutos"})
+            CFG.setdefault("discos", {}).setdefault(d["mount"], {})["dormir_min"] = mins
+            save_config(CFG)
+            return self.send(200, {"ok": True})
+        return self.send(400, {"error": "acción no válida"})
+
 
 def main():
     if not CFG.get("token") or len(CFG["token"]) < 16:
@@ -1947,6 +2080,7 @@ def main():
     Monitor().start()
     HIST.start()
     DISCO.start()
+    SUENO.start()
     on_start()
     threading.Thread(target=vigilar_bots_nuevos, daemon=True).start()
     print(f"pi-agent {VERSION} escuchando en {CFG['bind']}:{CFG['port']}", flush=True)

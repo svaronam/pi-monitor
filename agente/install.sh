@@ -71,6 +71,10 @@ chown "$RUN_USER" /etc/pi-agent
 
 echo "→ Enlazando tus bots"
 python3 "$SRC/enlazar_bots.py" "$CONF"
+# para dormir los discos duros USB desde la app (si la Pi tiene alguno)
+if ls /dev/sd? >/dev/null 2>&1 && ! command -v hdparm >/dev/null; then
+  echo "→ Instalando hdparm (dormir discos duros)"; apt-get install -y -qq hdparm >/dev/null || echo "  (no se pudo instalar hdparm)"
+fi
 command -v git >/dev/null || echo "  (Aviso: git no está instalado; «Actualizar bot» no funcionará hasta que hagas: sudo apt install git)"
 
 # sudo sin contraseña SOLO para: gestionar servicios, reiniciar/apagar y el ayudante de bots
