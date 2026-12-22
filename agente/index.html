@@ -60,6 +60,12 @@ main{flex:1;padding:4px 16px calc(96px + env(safe-area-inset-bottom));display:fl
 .banner .bt{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
 .banner .bt b{font-size:14px;font-weight:600}.banner .bt span{font-size:12px;opacity:.85}
 .pihead{display:flex;align-items:center;justify-content:space-between;gap:10px;background:none;border:0;padding:0;text-align:left;width:100%;min-height:32px}
+.pipow{display:flex;gap:8px;margin-top:12px}
+.pipow button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:none;color:var(--mut);font-family:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.pipow button svg{width:15px;height:15px}
+.pipow button:hover{color:inherit;border-color:var(--mut)}
+.pipow .off{color:var(--bad-txt,#F87171)}
+.pipow .off:hover{color:var(--bad-txt,#F87171);border-color:var(--bad-txt,#F87171)}
 .pihead .n{display:flex;align-items:center;gap:10px;min-width:0}
 .pihead h2{margin:0;font-size:18px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pihead .up{font-family:var(--mono);font-size:12px;color:var(--mut);display:flex;align-items:center;gap:4px;white-space:nowrap}
@@ -588,7 +594,11 @@ function piCard(pi) {
       <div><b class="${rw}">${Math.round(s.memory.percent)}%</b><span>RAM</span></div>
       <div><b class="${dw}">${Math.round(s.disk.percent)}%</b><span class="${dw}">${dw ? 'SD llena' : 'SD'}</span></div>
     </div>
-    ${(s.disks || []).map(d => hddRow(d, dlim)).join('')}</div><div class="pib">
+    ${(s.disks || []).map(d => hddRow(d, dlim)).join('')}
+    <div class="pipow">
+      <button onclick="powerAction('${pi.id}','reboot')" aria-label="Reiniciar ${esc(pi.name)}">${ICO.refresh}Reiniciar</button>
+      <button class="off" onclick="powerAction('${pi.id}','poweroff')" aria-label="Apagar ${esc(pi.name)}">${ICO.power}Apagar</button>
+    </div></div><div class="pib">
     ${(s.bots || []).length ? (() => {
       const pl = plegadas.has(pi.id), n = s.bots.length;
       const mal = s.bots.filter(b => ['bad', 'warn'].includes(botState(b).lvl)).length;
